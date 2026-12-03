@@ -1,0 +1,103 @@
+<?php
+use App\Http\Controllers\Api\V1\{AllowedNetworkController, AttendanceController, AuthController, BrandingController, DashboardController, EmployeeController, OfficeScheduleController, OptionsController, OrganizationController, ReportController, RequestWorkflowController, SystemController};
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::get('branding', [SystemController::class, 'branding']);
+    Route::get('branding/favicon', [BrandingController::class, 'favicon']);
+    Route::get('branding/manifest', [BrandingController::class, 'manifest']);
+    Route::get('branding/logo/{version}/{size}', [BrandingController::class, 'logo'])->whereUuid('version')->whereNumber('size');
+    Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::middleware(['cookie-only', 'auth:sanctum', 'active'])->group(function () {
+        Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
+        Route::get('auth/me', [AuthController::class, 'me'])->name('auth.me');
+        Route::put('auth/change-password', [AuthController::class, 'password'])->name('auth.password');
+
+        Route::middleware('can:profile.self')->group(function () {
+            Route::get('my-profile', [EmployeeController::class, 'profile']);
+            Route::put('my-profile', [EmployeeController::class, 'updateProfile']);
+            Route::post('my-profile/avatar', [EmployeeController::class, 'uploadOwnAvatar']);
+            Route::get('my-schedule', [OfficeScheduleController::class, 'show']);
+        });
+        Route::prefix('attendance')->middleware('can:attendance.self')->group(function () {
+            Route::get('today', [AttendanceController::class, 'today']);
+            Route::get('network-status', [AttendanceController::class, 'network']);
+            Route::get('history', [AttendanceController::class, 'history']);
+            Route::get('summary', [AttendanceController::class, 'summary']);
+            Route::post('clock-in', [AttendanceController::class, 'clockIn'])->middleware('throttle:15,1');
+            Route::post('clock-out', [AttendanceController::class, 'clockOut'])->middleware('throttle:15,1');
+        });
+
+        Route::get('employees/{id}/avatar', [EmployeeController::class, 'avatar'])->whereNumber('id');
+        Route::get('notifications', [SystemController::class, 'notifications']);
+        Route::patch('notifications/read-all', [SystemController::class, 'read']);
+        Route::patch('notifications/{id}/read', [SystemController::class, 'read'])->whereUuid('id');
+        Route::get('leave-types', [RequestWorkflowController::class, 'types'])->middleware('can:leave.self');
+        Route::get('leave-requests/{id}', [RequestWorkflowController::class, 'showLeave'])->whereNumber('id');
+        Route::get('leave-requests/{id}/attachment', [RequestWorkflowController::class, 'attachment'])->whereNumber('id');
+        foreach (['leave' => 'leave-requests', 'corrections' => 'attendance-corrections'] as $kind => $path) {
+            Route::middleware('can:'.$kind.'.self')->group(function () use ($kind, $path) {
+                Route::get($path, [RequestWorkflowController::class, 'index'])->defaults('kind', $kind);
+                Route::post($path, [RequestWorkflowController::class, 'store'])->defaults('kind', $kind);
+                Route::post($path.'/{id}/cancel', [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('kind', $kind)->defaults('transition', 'cancelled');
+            });
+            Route::middleware('can:'.$kind.'.review')->prefix('admin')->group(function () use ($kind, $path) {
+                Route::get($path, [RequestWorkflowController::class, 'index'])->defaults('kind', $kind)->defaults('admin', true);
+                foreach (['approve' => 'approved', 'reject' => 'rejected'] as $action => $status) {
+                    Route::post($path.'/{id}/'.$action, [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('kind', $kind)->defaults('transition', $status);
+                }
+            });
+        }
+
+        Route::prefix('admin')->group(function () {
+            Route::get('options/{resource}', OptionsController::class);
+            Route::get('dashboard', DashboardController::class)->middleware('can:dashboard.view');
+            Route::get('attendances', [ReportController::class, 'index'])->middleware('can:attendances.view');
+            Route::get('attendances/{id}', [ReportController::class, 'show'])->whereNumber('id')->middleware('can:attendances.view');
+            Route::get('reports/export/excel', [ReportController::class, 'export'])->middleware('can:reports.export');
+            foreach (['daily', 'weekly', 'monthly', 'late', 'absence', 'leave', 'missing-clock-out'] as $report) {
+                Route::get('reports/'.$report, [ReportController::class, 'index'])->defaults('report', $report)->middleware('can:reports.view');
+            }
+            foreach (['employee', 'department', 'branch'] as $report) {
+                Route::get('reports/'.$report.'/{id}', [ReportController::class, 'index'])->whereNumber('id')->defaults('report', $report)->middleware('can:reports.view');
+            }
+            Route::get('activity-logs', [SystemController::class, 'logs'])->middleware('can:audit.view');
+            Route::get('settings/office-schedule', [OfficeScheduleController::class, 'show'])->middleware('can:office-schedule.manage');
+            Route::put('settings/office-schedule', [OfficeScheduleController::class, 'update'])->middleware('can:office-schedule.manage');
+            Route::get('settings', [SystemController::class, 'settings'])->middleware('can:settings.manage');
+            Route::put('settings', [SystemController::class, 'updateSettings'])->middleware('can:settings.manage');
+            Route::post('settings/logo', [BrandingController::class, 'upload'])->middleware('can:settings.manage');
+            Route::middleware('can:roles.manage')->group(function () {
+                Route::get('permissions', [SystemController::class, 'permissions']);
+                Route::get('roles/{id?}', [SystemController::class, 'roles'])->whereNumber('id');
+                Route::post('roles', [SystemController::class, 'saveRole']);
+                Route::put('roles/{id}', [SystemController::class, 'saveRole'])->whereNumber('id');
+                Route::put('users/{id}/roles', [SystemController::class, 'assignRoles'])->whereNumber('id');
+            });
+            Route::middleware('can:employees.manage')->group(function () {
+                Route::get('employees', [EmployeeController::class, 'index']);
+                Route::post('employees', [EmployeeController::class, 'save']);
+                Route::get('employees/{id}', [EmployeeController::class, 'show'])->whereNumber('id');
+                Route::put('employees/{id}', [EmployeeController::class, 'save'])->whereNumber('id');
+                Route::post('employees/{id}/avatar', [EmployeeController::class, 'uploadAvatar'])->whereNumber('id');
+                Route::post('employees/{id}/reset-password', [EmployeeController::class, 'resetPassword'])->whereNumber('id');
+            });
+            Route::get('holidays/calendar', [OrganizationController::class, 'calendar'])->middleware('can:holidays.manage');
+            foreach (['departments', 'positions', 'branches', 'holidays', 'leave-types'] as $module) {
+                Route::prefix($module)->middleware('can:'.$module.'.manage')->group(function () use ($module) {
+                    Route::get('/', [OrganizationController::class, 'index'])->defaults('module', $module);
+                    Route::post('/', [OrganizationController::class, 'save'])->defaults('module', $module);
+                    Route::get('{id}', [OrganizationController::class, 'show'])->whereNumber('id')->defaults('module', $module);
+                    Route::put('{id}', [OrganizationController::class, 'save'])->whereNumber('id')->defaults('module', $module);
+                });
+            }
+            Route::prefix('allowed-networks')->group(function () {
+                Route::get('/', [AllowedNetworkController::class, 'index'])->middleware('can:networks.view');
+                Route::post('/', [AllowedNetworkController::class, 'save'])->middleware('can:networks.create');
+                Route::get('{id}', [AllowedNetworkController::class, 'show'])->whereNumber('id')->middleware('can:networks.view');
+                Route::put('{id}', [AllowedNetworkController::class, 'save'])->whereNumber('id')->middleware('can:networks.update');
+                Route::patch('{id}/status', [AllowedNetworkController::class, 'status'])->whereNumber('id')->middleware('can:networks.change_status');
+            });
+        });
+    });
+});

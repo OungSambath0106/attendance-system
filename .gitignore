@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+/vendor/
+/backend/vendor/
+/frontend/node_modules/
+/frontend/dist/
+/.composer-cache/
+/.npm-cache/
+/backend/composer.offline.*
+/backend/storage/framework/cache/phpunit/
+/backend/storage/app/private/
+/backend/bootstrap/cache/*.php
+/frontend/test-results/
+/frontend/playwright-report/
+/.local-qa/
+/.dev-lan/
