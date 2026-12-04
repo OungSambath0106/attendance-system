@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => { await page.route('https://fonts.googleapis.com/**', route => route.abort()) })
 
-const employee = { id: 1, name: 'Test Employee', email: 'employee@example.test', roles: ['employee'], must_change_password: true, permissions: ['attendance.self', 'profile.self', 'leave.self', 'corrections.self'] }
+const employee = { id: 1, name: 'Test Employee', email: 'employee@example.test', roles: ['employee'], must_change_password: true, permissions: ['attendance.self', 'profile.self', 'leave.self'] }
 const pageData = { data: [], current_page: 1, last_page: 1 }
 const sizes = [320, 360, 375, 390, 430, 768, 1024, 1280, 1440, 1920]
 const schedule = { scheduled_start_at: '2026-12-02T01:00:00Z', scheduled_end_at: '2026-12-02T10:00:00Z' }
@@ -68,6 +68,57 @@ test('redirects a protected page and validates the login form', async ({ page })
   await expect(page.getByRole('link', { name: 'Allowed Networks' })).toHaveCount(0)
   await page.goto('/admin/allowed-networks')
   await expect(page.getByRole('heading', { name: 'Access forbidden' })).toBeVisible()
+})
+
+test('retires the attendance corrections pages in both portals', async ({ page }) => {
+  await installApi(page)
+  await page.goto('/employee/corrections')
+  await expect(page.getByRole('link', { name: 'Attendance Corrections' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /not found/i })).toBeVisible()
+  await page.getByRole('link', { name: 'Leave', exact: true }).click()
+  await expect(page).toHaveURL(/employee\/leave$/)
+
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { success: true, data: {
+    ...employee, roles: ['hr_admin'], permissions: ['leave.review'],
+  } } }))
+  await page.goto('/admin/attendance-corrections')
+  await expect(page.getByRole('link', { name: 'Attendance Corrections' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /not found/i })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Leave Requests', exact: true })).toBeVisible()
+})
+
+test('opens the employee holiday calendar from mobile navigation and changes month', async ({ page }) => {
+  await installApi(page)
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.route('**/api/v1/my-holidays/calendar?*', route => {
+    const month = new URL(route.request().url()).searchParams.get('month')
+    const holidays = {
+      '2026-12': [{ id: 1, holiday_date: '2026-12-29', name: 'Peace Day in Cambodia', type: 'public', is_cambodia_public: true }],
+      '2027-01': [{ id: 2, holiday_date: '2027-01-04', name: 'Company closure', type: 'company' }],
+    }
+    return route.fulfill({ json: { success: true, data: holidays[month] || [] } })
+  })
+  await page.goto('/employee')
+  await page.getByRole('link', { name: 'Holidays', exact: true }).click()
+  await expect(page).toHaveURL(/\/employee\/holidays$/)
+  await page.getByLabel('Month', { exact: true }).fill('2026-12')
+  await expect(page.locator('.calendar-day-holiday').filter({ has: page.locator('[title="Day off"]') })).toHaveCount(4)
+  const peaceDay = page.getByRole('button', { name: 'Peace Day in Cambodia' })
+  await expect(peaceDay).toHaveText('Peace Day')
+  await peaceDay.click()
+  const details = page.getByRole('dialog', { name: 'Peace Day in Cambodia' })
+  await expect(details).toContainText('29/12/2026')
+  await expect(details).toContainText('Public holiday')
+  await details.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'Next month' }).click()
+  await expect(page.getByText('Company closure')).toBeVisible()
+  await page.getByRole('button', { name: 'Previous month' }).click()
+  await expect(peaceDay).toBeVisible()
+  for (const width of [320, 768, 1024]) {
+    await page.setViewportSize({ width, height: 850 })
+    expect((await page.getByLabel('Month', { exact: true }).boundingBox()).width).toBeGreaterThan(190)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
 })
 
 test('requires a fresh successful network check for clock-in', async ({ page }) => {
@@ -140,7 +191,7 @@ test('opens an unread leave notification and shows the request details', async (
   await installApi(page)
   const eventId = 'e516a58a-0356-4b62-8f5b-a7d0567bb836'
   let readAt = null
-  await page.route('**/api/v1/notifications', route => route.fulfill({ json: {
+  await page.route(/\/api\/v1\/notifications(?:\?.*)?$/, route => route.fulfill({ json: {
     success: true, unread: readAt ? 0 : 1, data: { ...pageData, data: [{
       id: eventId, data: { event: 'leave_approved', id: 42 }, read_at: readAt, created_at: '2026-12-02T07:00:00Z',
     }] },
@@ -173,6 +224,38 @@ test('opens an unread leave notification and shows the request details', async (
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Details', exact: true }).click()
   await expect(detail).toBeVisible()
+})
+
+test('clears one dropdown notification and keeps it in history', async ({ page }) => {
+  await installApi(page)
+  const id = 'e516a58a-0356-4b62-8f5b-a7d0567bb836'
+  const items = [
+    { id, data: { event: 'missed_clock_out', employee_name: 'Sam Employee', attendance_date: '2026-12-02' } },
+    { id: 'other', data: { event: 'other_notification' }, created_at: '2026-12-02T07:00:00Z' },
+  ]
+  let cleared = false
+  await page.route(/\/api\/v1\/notifications(?:\?.*)?$/, route => {
+    const dropdown = new URL(route.request().url()).searchParams.has('dropdown')
+    const data = dropdown && cleared ? items.slice(1) : items
+    return route.fulfill({ json: { success: true, unread: data.length, data: { ...pageData, data } } })
+  })
+  await page.route(`**/api/v1/notifications/${id}/dismiss`, route => {
+    expect(route.request().method()).toBe('PATCH')
+    cleared = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/employee')
+  await page.getByRole('button', { name: 'Notifications (2 unread)' }).click()
+  const notice = page.getByRole('listitem').filter({ hasText: 'Sam Employee' })
+  await expect(notice.getByRole('img')).toHaveCount(1)
+  await expect(notice.getByRole('button').first()).toHaveAccessibleName('Clear')
+  await expect(notice.getByRole('button', { name: /Forgot to Clock Out/ }).locator('svg')).toHaveCount(0)
+  await notice.getByRole('button', { name: 'Clear' }).click()
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByText('other_notification')).toBeVisible()
+  await page.getByRole('link', { name: 'View all notifications' }).click()
+  await expect(page.getByText('Sam Employee')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0)
 })
 
 test('selects one portion for same-day leave and two for a date range', async ({ page }) => {
@@ -398,6 +481,43 @@ test('employee schedule shows the shared office hours and days off', async ({ pa
   await expect(page.getByRole('row', { name: /Monday/ }).getByText('09:00')).toBeVisible()
   await expect(page.getByRole('row', { name: /Sunday/ })).toContainText('Day off')
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+})
+
+test('prints all filtered monthly report pages with hour and minute totals', async ({ page }) => {
+  await installApi(page)
+  const hr = { ...employee, roles: ['hr_admin'], permissions: ['reports.view', 'reports.export'] }
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { success: true, data: hr } }))
+  await page.route('**/api/v1/admin/reports/monthly?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const currentPage = Number(params.get('page'))
+    const row = {
+      employee_id: currentPage,
+      employee: { user: { name: currentPage === 1 ? 'First Employee' : 'Second Employee' } },
+      late_minutes: currentPage === 1 ? 15 : 65,
+      early_leave_minutes: 0,
+    }
+    const data = params.has('start_date') ? [row] : []
+    return route.fulfill({ json: {
+      success: true, data: { data, current_page: currentPage, last_page: 2 },
+      period: ['2026-12-01', '2026-12-31'],
+    } })
+  })
+  await page.addInitScript(() => {
+    window.print = () => {
+      const report = document.querySelector('.attendance-report-print')
+      window.printedReport = { text: report.textContent, visible: getComputedStyle(report).display === 'block' }
+    }
+  })
+  await page.goto('/admin/reports')
+  await page.getByLabel('Start date').fill('2026-12-01')
+  await expect(page.getByRole('cell', { name: '0h 15m', exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: '0h 0m', exact: true })).toBeVisible()
+  await page.emulateMedia({ media: 'print' })
+  await page.getByRole('button', { name: 'Export PDF' }).click()
+  await expect.poll(() => page.evaluate(() => window.printedReport)).toEqual({
+    visible: true,
+    text: expect.stringMatching(/First Employee.*0h 15m.*Second Employee.*1h 5m/),
+  })
 })
 
 test('filters attendance records and reports using names in the dropdowns', async ({ page }) => {

@@ -58,18 +58,30 @@ function Stop-TrackedServers {
     foreach ($entry in $entries) {
         $process = Get-OwnedProcess $entry
         if ($process) {
-            Stop-Process -InputObject $process
+            if ($entry.tree) {
+                & taskkill.exe /PID $process.Id /T /F | Out-Host
+                if ($LASTEXITCODE -ne 0 -and (Get-OwnedProcess $entry)) {
+                    throw "Could not stop $($entry.name) (PID $($entry.pid))."
+                }
+            } else {
+                Stop-Process -InputObject $process
+            }
             Write-Host "Stopped $($entry.name) (PID $($entry.pid))."
         }
     }
     Remove-Item -LiteralPath $statePath
 }
 
-function Start-TrackedServer($name, $executable, $arguments, $directory) {
-    $process = Start-Process -FilePath $executable -ArgumentList $arguments -WorkingDirectory $directory -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runtime "$name.out.log") -RedirectStandardError (Join-Path $runtime "$name.err.log")
-    [pscustomobject]@{ name = $name; pid = $process.Id; started = $process.StartTime.ToUniversalTime().Ticks.ToString(); executable = $executable }
+function Start-TrackedServer($name, $directory, $port) {
+    $runner = Join-Path $PSScriptRoot 'dev-service.bat'
+    $arguments = '/d /s /c ""{0}" {1} {2}"' -f $runner, $name, $port
+    $process = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $directory -PassThru -WindowStyle Normal
+    [pscustomobject]@{ name = $name; pid = $process.Id; started = $process.StartTime.ToUniversalTime().Ticks.ToString(); executable = $env:ComSpec; tree = $true }
 }
 
+New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+$launcherLock = [IO.File]::Open((Join-Path $runtime 'launcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
 if ($Action -eq 'stop') { Stop-TrackedServers; exit 0 }
 
 $lan = Get-LanNetwork
@@ -86,10 +98,10 @@ $busy = @( [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().
 if ($busy.Count) { throw "Port $FrontendPort or $BackendPort is already in use. Stop the previous development server before running start-dev.bat." }
 
 $php = (Get-Command php.exe).Source
-$node = (Get-Command node.exe).Source
-$router = Join-Path $backend 'vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php'
+Get-Command npm.cmd -ErrorAction Stop | Out-Null
+$autoload = Join-Path $backend 'vendor/autoload.php'
 $vite = Join-Path $frontend 'node_modules/vite/bin/vite.js'
-foreach ($required in @($router, $vite, (Join-Path $backend '.env'))) {
+foreach ($required in @($autoload, $vite, (Join-Path $backend '.env'))) {
     if (!(Test-Path -LiteralPath $required)) { throw "Missing $required. See README.md for installation." }
 }
 if (Test-Path -LiteralPath (Join-Path $backend 'bootstrap/cache/config.php')) {
@@ -115,25 +127,26 @@ if (!$env:ATTENDANCE_LOCAL_PROXY_KEY -and $envText -notmatch '(?m)^ATTENDANCE_LO
 
 Push-Location $backend
 try {
-    & $php artisan attendance:authorize-local-network $lan.Cidr
-    if ($LASTEXITCODE -ne 0) { throw 'Could not configure the local attendance network. Verify migrations and administrator setup.' }
+    & $php artisan attendance:auto-clock-out --check-database
+    if ($LASTEXITCODE -ne 0) { throw 'MySQL database check failed. Start MySQL in Laragon and run php artisan migrate if needed.' }
+    & $php artisan attendance:auto-clock-out
+    if ($LASTEXITCODE -ne 0) { throw 'Automatic clock-out recovery failed. Check the Laravel log.' }
 } finally {
     Pop-Location
 }
 
-New-Item -ItemType Directory -Force -Path $runtime | Out-Null
 $entries = @()
 try {
-    $entries += Start-TrackedServer 'laravel' $php @('-S', "0.0.0.0:${BackendPort}", ('"{0}"' -f $router)) (Join-Path $backend 'public')
+    $entries += Start-TrackedServer 'backend' $backend $BackendPort
     ConvertTo-Json -InputObject $entries | Set-Content -LiteralPath $statePath -Encoding utf8
-    $viteArguments = @(('"{0}"' -f $vite), '--host', '0.0.0.0', '--port', [string]$FrontendPort, '--strictPort')
-    if ($FrontendPort -ne 5173) { $viteArguments += '--bypass-lock' }
-    $entries += Start-TrackedServer 'vite' $node $viteArguments $frontend
+    $entries += Start-TrackedServer 'frontend' $frontend $FrontendPort
+    ConvertTo-Json -InputObject $entries | Set-Content -LiteralPath $statePath -Encoding utf8
+    $entries += Start-TrackedServer 'scheduler' $backend 0
     ConvertTo-Json -InputObject $entries | Set-Content -LiteralPath $statePath -Encoding utf8
     $ready = $false
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
         foreach ($entry in $entries) {
-            if (!(Get-OwnedProcess $entry)) { throw "$($entry.name) failed to start. Check the logs in $runtime." }
+            if (!(Get-OwnedProcess $entry)) { throw "$($entry.name) failed to start. Check its terminal and Laravel logs." }
         }
         try {
             $result = Invoke-WebRequest -Uri "http://127.0.0.1:${FrontendPort}/up" -UseBasicParsing -TimeoutSec 2
@@ -141,7 +154,7 @@ try {
         } catch {}
         Start-Sleep -Milliseconds 500
     }
-    if (!$ready) { throw "Vite could not reach Laravel. Check the logs in $runtime." }
+    if (!$ready) { throw 'Vite could not reach Laravel. Check the Backend and Frontend terminals.' }
 } catch {
     Stop-TrackedServers
     throw
@@ -150,5 +163,8 @@ try {
 Write-Host "Frontend on this computer: http://localhost:${FrontendPort}"
 Write-Host "Frontend on the LAN: $env:APP_URL"
 Write-Host "Backend: http://$($lan.Address):${BackendPort}"
-Write-Host "Logs: $runtime"
+Write-Host 'Scheduler: running automatic clock-out at midnight and checking overdue records every minute.'
+} finally {
+    $launcherLock.Dispose()
+}
 

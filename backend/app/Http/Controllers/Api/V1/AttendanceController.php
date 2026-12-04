@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Requests\ClockRequest;
 use App\Services\AttendanceService;
 use App\Services\NetworkValidationService;
+use App\Services\ReportService;
+use App\Models\Attendance;
 use Illuminate\Http\Request;
 
 class AttendanceController
@@ -55,7 +57,13 @@ class AttendanceController
 
     public function summary(Request $request)
     {
-        return $this->ok($this->historyQuery($request)->selectRaw('status, count(*) as days, sum(working_minutes) as working_minutes')->groupBy('status')->get());
+        return $this->ok($this->historyQuery($request)->selectRaw(
+            'status, count(*) as days, sum(case when '.Attendance::PROVISIONAL_SQL.' then 0 else working_minutes end) as working_minutes,
+            sum(case when '.Attendance::PROVISIONAL_SQL.' then working_minutes else 0 end) as provisional_working_minutes,
+            sum(case when '.Attendance::MISSING_SQL.' then 1 else 0 end) as missing_clock_out_days,
+            sum(case when '.Attendance::HISTORICAL_MISSING_SQL.' then 1 else 0 end) as historical_missing_clock_out_days',
+            [...Attendance::missingBindings(), ...Attendance::missingBindings()],
+        )->groupBy('status')->get());
     }
 
     private function historyQuery(Request $request)
@@ -65,6 +73,7 @@ class AttendanceController
             'end_date' => ['nullable', 'date_format:Y-m-d'],
             'month' => ['nullable', 'date_format:Y-m'],
             'status' => ['nullable', 'in:present,absent,on_leave,holiday,day_off,incomplete'],
+            'clock_out_filter' => ReportService::CLOCK_OUT_FILTER,
         ]);
         $query = $this->attendance->employee($request)->attendances();
         if (!empty($filters['month'])) {
@@ -78,6 +87,7 @@ class AttendanceController
         if (!empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
+        ReportService::filterClockOut($query, $filters['clock_out_filter'] ?? null);
         return $query;
     }
 

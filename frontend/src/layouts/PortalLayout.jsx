@@ -74,7 +74,7 @@ export default function PortalLayout({ admin }) {
   }, [bell])
   const branding = useBranding()
   useBrandIcons(branding.data)
-  const notifications = useQuery('/notifications')
+  const notifications = useQuery('/notifications', { dropdown: 1 })
   const { refresh: refreshNotifications } = notifications
   useEffect(() => {
     const refresh = () => refreshNotifications({ background: true })
@@ -118,16 +118,16 @@ export default function PortalLayout({ admin }) {
             {notifications.unread > 0 && <span aria-hidden="true" className="notification-count">{notifications.unread}</span>}
           </Button>
             {bell && <div className="bell-panel"><h3>{t('notifications')}</h3>
-              <QueryResult query={notifications}><NotificationMessages items={notifications.data?.data?.slice(0, 5)}
+              <QueryResult query={notifications}><NotificationMessages canClear items={notifications.data?.data?.slice(0, 5)}
                 refresh={() => refreshNotifications({ background: true })} closePanel={() => setBell(false)} /></QueryResult>
               <Link to={`${root}/notifications`} onClick={() => setBell(false)}>{t('view_all_notifications')}</Link></div>}</div>
-          <span className="avatar" aria-hidden="true">{user.name.slice(0, 1)}</span>
+          {admin && <span className="avatar" aria-hidden="true">{user.name.slice(0, 1)}</span>}
           <Link className="button button-plain" to="/change-password" aria-label={t('change_password')} title={t('change_password')}><KeyRound size={19} /></Link>
           <Button variant="plain" onClick={signOut} aria-label={t('logout')}><LogOut size={19} /></Button>
         </div>
       </header>
       <main className="content" id="main-content"><Outlet context={{ branding: branding.data, refreshBranding: branding.refresh, refreshNotifications }} /></main>
     </div>
-    {!admin && <nav className="bottom-nav" aria-label={t('navigation')}>{makeLinks(links.slice(0, 4))}</nav>}
+    {!admin && <nav className="bottom-nav" aria-label={t('navigation')}>{makeLinks(links.filter(([key], index) => index < 4 || key === 'holidays'))}</nav>}
   </div>
 }

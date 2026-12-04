@@ -17,6 +17,7 @@ class AttendanceService
         private OfficeScheduleService $officeSchedule,
         private NetworkValidationService $networks,
         private AttendanceCalculationService $calculations,
+        private AutoClockOutService $automatic,
     ) {}
 
     public function employee(Request $request): Employee
@@ -33,6 +34,7 @@ class AttendanceService
 
     public function today(Employee $employee): array
     {
+        $this->automatic->process($employee);
         $now = CarbonImmutable::now('UTC');
         $schedule = $this->officeSchedule->current($employee, $now);
         $date = $schedule['attendance_date'] ?? $now->setTimezone($employee->branch->timezone)->toDateString();
@@ -69,11 +71,15 @@ class AttendanceService
                 $ip = $request->ip();
                 $open = $this->open($employee)->lockForUpdate()->first();
                 if ($event === 'clock_in') {
+                    if ($open && $this->automatic->close($open, $now)) {
+                        $open = null;
+                    }
                     abort_if($open, 409, 'You already have an open attendance record.');
                     abort_unless($employee->branch->is_active, 403, 'Your branch is inactive.');
                     $schedule = $this->officeSchedule->current($employee, $now);
                     $date = $schedule['attendance_date'] ?? $now->setTimezone($employee->branch->timezone)->toDateString();
-                    $schedule = $schedule ? $this->officeSchedule->eligible($employee, $schedule) : null;
+                    $holiday = $this->officeSchedule->isHoliday($employee, $date);
+                    $schedule = $schedule ? $this->officeSchedule->eligible($employee, $schedule, $holiday) : null;
                     $schedule ??= [
                         'employee_id' => $employee->id, 'branch_id' => $employee->branch_id,
                         'attendance_date' => $date, 'timezone' => $employee->branch->timezone,
@@ -94,7 +100,7 @@ class AttendanceService
                     $record = $employee->attendances()->where('attendance_date', $schedule['attendance_date'])->lockForUpdate()->first();
                     abort_if($record?->clock_in_at || $record?->clock_out_at, 409, 'Attendance already exists.');
                     $record ??= new Attendance;
-                    if ($record->status !== 'absent') {
+                    if ($record->status !== 'absent' || $holiday) {
                         $record->fill($schedule);
                     }
                     $record->clock_in_at = $now;
@@ -102,6 +108,7 @@ class AttendanceService
                     abort_unless($open && $now->gte($open->clock_in_at), 409, 'No open attendance record is available.');
                     $record = $open;
                     $record->clock_out_at = $now;
+                    $record->forceFill(['clock_out_method' => 'manual']);
                 }
 
                 $record->fill(['status' => 'present', ...$this->calculations->calculate($record)])->save();

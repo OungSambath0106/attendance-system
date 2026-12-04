@@ -9,9 +9,9 @@ export function dateOnly(value, format = 'DD/MM/YYYY') {
   return format === 'YYYY-MM-DD' ? date : date.split('-').reverse().join('/')
 }
 
-export function duration(value, { showZeroHours = false } = {}) {
+export function duration(value, { showZeroHours = false, alwaysShowHours = false } = {}) {
   const minutes = Number(value || 0)
   if (minutes === 0 && showZeroHours) return '0h 0m'
-  if (minutes < 60) return `${minutes}m`
+  if (minutes < 60 && !alwaysShowHours) return `${minutes}m`
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }

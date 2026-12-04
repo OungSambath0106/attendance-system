@@ -35,22 +35,24 @@ cd ..
 ```
 
 Close any manually started Vite or Laravel processes using ports 5173 and 8000
-from their terminals, then run:
+from their terminals. Double-click `start-dev.bat` to start the project and
+`stop-dev.bat` to stop it. From PowerShell, use:
 
 ```powershell
 .\start-dev.bat
 .\stop-dev.bat
 ```
 
-The launcher detects the active IPv4 address and subnet, starts Laravel on
-0.0.0.0:8000 and Vite on 0.0.0.0:5173, and handles the two processes separately
-from other local servers. Logs are in .dev-lan. Run stop-dev.bat when finished.
+The launcher checks MySQL and the attendance migration, runs automatic clock-out
+recovery, then opens separate Backend, Frontend, and Scheduler terminals.
+It serves Laravel on port 8000 and Vite on port 5173. The stop script uses
+project-owned process IDs and leaves MySQL and other Laragon services running.
 If the machine has multiple active LAN routes, pass -LanAddress followed by
 the desired adapter's IPv4 address.
 
-Use http://localhost:5173 on this PC or http://192.168.0.110:5173 from this
-LAN. If DHCP changes the address, use the network URL printed by the launcher.
-The API listens at http://192.168.0.110:8000. Browser API and CSRF requests
+Use http://localhost:5173 on this PC or the LAN URL printed by the launcher
+on other devices. The launcher detects the current address and subnet at each
+startup. Browser API and CSRF requests
 go through Vite on port 5173. Only the Vite-to-Laravel loopback hop is trusted
 to supply the client IP. The launcher permits host-only cookies on the local
 HTTP origins. Use HTTPS and secure cookies for production or routine staff use.
@@ -63,11 +65,10 @@ CIDR empty in production. A local network-status troubleshooting session can use
 ATTENDANCE_NETWORK_DIAGNOSTICS=true to log the resolved IP, proxy peer,
 forwarded IP and branch match in Laravel's log. Set it back to false afterward.
 
-The launcher registers the detected private subnet as a development-only
-Head Office network. The local server accepts that entry only while running
-with the detected subnet. The host can use the LAN URL to test clock-in.
-Employees must belong to the branch that owns the network. The public
-45.119.135.61 entry remains the production company network.
+The launcher preserves configured branch networks. An existing development-only
+entry works only if it matches the detected subnet. Employees must belong to
+the branch that owns the authorized network. The public `45.119.135.61` entry
+remains the production company network.
 
 ### Windows Firewall and MySQL
 
@@ -102,13 +103,42 @@ Admin and HR manage working days, working hours, breaks and tolerance in
 schedule on the read-only **Schedule** page. Attendance records retain their
 recorded schedule and actual punch times when the standard schedule changes.
 
+## Automatic clock-out and review
+
+- The cutoff for a daytime attendance record is midnight in Asia/Phnom_Penh immediately after its original attendance date. If the recorded shift crosses midnight, the cutoff is its scheduled end. For unscheduled attendance, use midnight and leave provisional hours unavailable.
+- An open punch becomes a missing clock-out once its scheduled end passes. Automatic closure keeps it missing. Dashboards and reports count it on the original attendance date. Historical missed counts include previously corrected cases.
+- The system writes one immutable clock-out event with no IP or network data. The event records the intended cutoff in UTC and its creation timestamp records actual processing time. The same transaction closes the record and creates one database notification per authorized active Super Admin or HR Admin.
+- The notification shows the original missed attendance date. **View Details** opens the exact record. Reading the notification leaves the missing status intact.
+- Provisional hours use the recorded shift end or cutoff, whichever is earlier, with applicable unpaid breaks deducted. Early departure stays unverified, and automatic closure adds no overtime. Confirmed totals exclude provisional hours.
+
+The attendance columns are `is_auto_clock_out`, `is_missing_clock_out`, `auto_clock_out_at`, `clock_out_method`, and `auto_clock_out_reason`. Automatic closures remain Missing Clock-Out. Historically corrected records keep their original audit events, effective times, and `corrected` method. The former corrections table and its foreign keys remain as an archive with no application access. The event IP is nullable.
+
+**Clear** hides an individual notification from the navigation dropdown. The notification remains in **View All Notifications**.
+
+From `backend`, `php artisan schedule:list` shows the midnight and recovery schedules. Use `php artisan schedule:work` if you run the scheduler separately. The scheduler checks overdue records every minute and the launcher checks them at startup. While the computer is off, the system cannot run at midnight. On restart it keeps the intended cutoff and records the actual processing and notification times separately.
+
+`php artisan attendance:auto-clock-out` manually processes eligible records. **Running this command against the live database closes eligible actual attendance records and sends administrator notifications.** Use an isolated database for verification.
+
+On production Linux, run Laravel's scheduler every minute under the application service account:
+
+```cron
+* * * * * cd /var/www/attendance-system/backend && php artisan schedule:run >> /var/log/care-scheduler.log 2>&1
+```
+
+On production Windows, use Task Scheduler to run `php.exe artisan schedule:run` every minute, with `backend` set as the working directory. Use a shared cache store for scheduler locks if multiple servers run the scheduler.
+
 ## Verification commands
 
 ```powershell
-# In backend, run against the migrated local MySQL database
-$env:DB_CONNECTION = 'mysql'
-$env:DB_DATABASE = 'attendance_system'
+# In backend, use the default in-memory SQLite database
 php vendor/bin/phpunit
+
+# For MySQL verification, use a separate migrated test schema
+$env:DB_CONNECTION = 'mysql'
+$env:DB_DATABASE = 'attendance_system_verification'
+php artisan migrate
+php vendor/bin/phpunit --filter automatic_clock_out
+php tests/auto-clock-out-race.php
 
 # In frontend
 npm test

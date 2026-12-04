@@ -2,6 +2,7 @@
 namespace App\Exports;
 
 use Maatwebsite\Excel\Concerns\{FromQuery, WithCustomValueBinder, WithHeadings, WithMapping, WithColumnWidths, WithStyles};
+use App\Models\Attendance;
 use PhpOffice\PhpSpreadsheet\Cell\{Cell, DataType, DefaultValueBinder};
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
@@ -18,8 +19,8 @@ class AttendanceExport extends DefaultValueBinder implements FromQuery, WithMapp
     {
         return [[$this->company], ['Attendance Report'], [$this->period], ['Generated '.now()->toDateTimeString().' UTC'],
             $this->monthly
-                ? ['Employee Code', 'Employee Name', 'Department', 'Position', 'Scheduled Days', 'Present Days', 'Absent Days', 'Leave Days', 'Late Days', 'Late Minutes', 'Early Departure Minutes', 'Working Hours', 'Potential Overtime Hours', 'Missing Clock-outs']
-                : ['Employee Code', 'Employee Name', 'Department', 'Position', 'Branch', 'Date', 'Clock In', 'Clock Out', 'Status', 'Working Hours', 'Late Minutes', 'Early Departure Minutes', 'Potential Overtime Hours']];
+                ? ['Employee Code', 'Employee Name', 'Department', 'Position', 'Scheduled Days', 'Present Days', 'Absent Days', 'Leave Days', 'Late Days', 'Late Minutes', 'Early Departure Minutes', 'Confirmed Working Hours', 'Potential Overtime Hours', 'Unresolved Missing Clock-outs', 'Historical Missing Clock-outs', 'Provisional Working Hours']
+                : ['Employee Code', 'Employee Name', 'Department', 'Position', 'Branch', 'Attendance Date', 'Clock In', 'Clock-Out Date and Time', 'Attendance Status', 'Clock-Out Method', 'Missing Clock-Out', 'Confirmed Working Hours', 'Provisional Working Hours', 'Late Minutes', 'Early Departure Minutes', 'Potential Overtime Hours']];
     }
 
     public function map($row): array
@@ -29,11 +30,18 @@ class AttendanceExport extends DefaultValueBinder implements FromQuery, WithMapp
         if ($this->monthly) {
             return [...$identity, (int) $row->scheduled_days, (int) $row->present_days, (int) $row->absent_days, (int) $row->leave_days,
                 (int) $row->late_days, (int) $row->late_minutes, (int) $row->early_leave_minutes, round($row->working_minutes / 60, 2),
-                round($row->overtime_minutes / 60, 2), (int) $row->missing_clock_out_days];
+                round($row->overtime_minutes / 60, 2), (int) $row->missing_clock_out_days,
+                (int) $row->historical_missing_clock_out_days, round($row->provisional_working_minutes / 60, 2)];
         }
         $time = fn ($value) => $value?->setTimezone($row->timezone)->format('h:i A');
-        return [...$identity, $row->branch->name, $row->attendance_date, $time($row->clock_in_at), $time($row->clock_out_at),
-            $row->status, round($row->working_minutes / 60, 2), $row->late_minutes, $row->early_leave_minutes, round($row->overtime_minutes / 60, 2)];
+        $provisional = $row->clock_out_method === 'automatic';
+        return [...$identity, $row->branch->name, $row->attendance_date, $time($row->clock_in_at),
+            $row->clock_out_at?->setTimezone($provisional ? Attendance::CUTOFF_TIMEZONE : $row->timezone)->format('Y-m-d h:i A'),
+            $row->missing_clock_out ? 'Missing Clock-Out' : ucfirst(str_replace('_', ' ', $row->status)),
+            $row->clock_out_method, $row->missing_clock_out ? 'Yes' : 'No',
+            !$provisional && $row->clock_out_at ? round($row->working_minutes / 60, 2) : null,
+            $provisional && $row->scheduled_end_at ? round($row->working_minutes / 60, 2) : null,
+            $row->late_minutes, $provisional ? null : $row->early_leave_minutes, round($row->overtime_minutes / 60, 2)];
     }
 
     public function bindValue(Cell $cell, $value): bool
@@ -47,7 +55,7 @@ class AttendanceExport extends DefaultValueBinder implements FromQuery, WithMapp
 
     public function columnWidths(): array
     {
-        return array_fill_keys(range('A', 'N'), 25);
+        return array_fill_keys(range('A', 'P'), 25);
     }
 
     public function styles(Worksheet $sheet): array

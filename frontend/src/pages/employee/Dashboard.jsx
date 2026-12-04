@@ -95,7 +95,9 @@ export default function Dashboard() {
   }
 
   return <div className="stack">
-    <div className="page-heading">{profile.data?.avatar && <img className="avatar profile-avatar" alt="" src={`/api/v1/employees/${profile.data.id}/avatar`} />}<div><p className="eyebrow">{t('employee_portal')}</p><h1>{t('greeting', { name: profile.data?.user?.name || '' })}</h1>
+    <div className="page-heading employee-dashboard-heading">
+      {profile.data?.avatar && <img className="avatar profile-avatar" alt="" src={`/api/v1/employees/${profile.data.id}/avatar`} />}
+      <div><p className="eyebrow">{t('employee_portal')}</p><h1>{t('greeting', { name: profile.data?.user?.name || '' })}</h1>
       <p>{[profile.data?.employee_code, profile.data?.department?.name, profile.data?.position?.name].filter(Boolean).join(' · ')}</p></div></div>
     <QueryResult query={today}>
       {today.data && <div className="employee-grid">
@@ -112,7 +114,8 @@ export default function Dashboard() {
         </section>
         <div className="stack"><section className="panel"><h2><CalendarClock size={20} />{t('schedule')}</h2>
           <p className="schedule-range">{schedule?.scheduled_start_at ? `${time(schedule.scheduled_start_at)} – ${time(schedule.scheduled_end_at)}` : t('no_schedule')}</p>
-          {record && <Badge value={today.data.can_clock_out && record.status !== 'incomplete' ? 'currently_working' : record.status} />}
+          {record && <Badge value={record.missing_clock_out ? 'missing_clock_out'
+            : today.data.can_clock_out && record.status !== 'incomplete' ? 'currently_working' : record.status} />}
         </section>
         <section className="panel"><h2><ClipboardCheck size={20} />{t('today')}</h2><dl className="details">
           <div><dt>{t('clock_in')}</dt><dd>{time(record?.clock_in_at)}</dd></div>
@@ -123,7 +126,12 @@ export default function Dashboard() {
         </dl></section></div>
       </div>}
     </QueryResult>
-    <section className="panel"><h2>{t('monthly_summary')}</h2><QueryResult query={summary}><div className="summary">{summary.data?.map(row => <div key={row.status}><Badge value={row.status} /><strong>{row.days}</strong></div>)}</div></QueryResult></section>
+    <section className="panel"><h2>{t('monthly_summary')}</h2><QueryResult query={summary}>
+      {summary.data && <div className="summary">
+        {summary.data.filter(row => row.status !== 'incomplete').map(row => <div key={row.status}><Badge value={row.status} /><strong>{row.days}</strong></div>)}
+        <div><Badge value="missing_clock_out" /><strong>{summary.data.reduce((total, row) => total + Number(row.missing_clock_out_days || 0), 0)}</strong></div>
+      </div>}
+    </QueryResult></section>
     <section className="panel"><div className="section-heading"><h2>{t('recent_attendance')}</h2><Link to="/employee/history">{t('history')}</Link></div>
       <QueryResult query={history}><AttendanceTable rows={history.data?.data?.slice(0, 5)} /></QueryResult></section>
   </div>

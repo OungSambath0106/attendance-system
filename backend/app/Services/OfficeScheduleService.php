@@ -59,18 +59,21 @@ class OfficeScheduleService
         ];
     }
 
-    public function excludedStatus(Employee $employee, string $date): string
+    public function isHoliday(Employee $employee, string $date): bool
     {
         return Holiday::where('holiday_date', $date)
-            ->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $employee->branch_id))->exists()
-            ? 'holiday' : 'on_leave';
+            ->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $employee->branch_id))->exists();
+    }
+
+    public function excludedStatus(Employee $employee, string $date): string
+    {
+        return $this->isHoliday($employee, $date) ? 'holiday' : 'on_leave';
     }
 
     public function eligible(Employee $employee, array $schedule, ?bool $isHoliday = null): ?array
     {
         $date = $schedule['attendance_date'];
-        $isHoliday ??= Holiday::where('holiday_date', $date)
-            ->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $employee->branch_id))->exists();
+        $isHoliday ??= $this->isHoliday($employee, $date);
         if ($isHoliday) {
             return null;
         }

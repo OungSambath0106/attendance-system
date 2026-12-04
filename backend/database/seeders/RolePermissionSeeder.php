@@ -9,9 +9,9 @@ class RolePermissionSeeder extends Seeder
 {
     public function run(): void
     {
-        $employee = ['attendance.self', 'profile.self', 'leave.self', 'corrections.self'];
+        $employee = ['attendance.self', 'profile.self', 'leave.self'];
         $hr = ['dashboard.view', 'employees.manage', 'departments.manage', 'positions.manage', 'office-schedule.manage',
-            'attendances.view', 'corrections.review', 'leave.review', 'holidays.manage', 'reports.view', 'reports.export'];
+            'attendances.view', 'leave.review', 'holidays.manage', 'reports.view', 'reports.export'];
         $security = ['branches.manage', 'leave-types.manage', 'networks.view', 'networks.create', 'networks.update',
             'networks.change_status', 'roles.manage', 'settings.manage', 'audit.view'];
         foreach ([...$employee, ...$hr, ...$security] as $permission) {

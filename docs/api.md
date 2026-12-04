@@ -34,10 +34,6 @@ All paths below use the `/api/v1` prefix. Before login, fetch `GET /sanctum/csrf
 | GET `/leave-requests/{id}/attachment` | Owner or leave.review, private download |
 | GET `/admin/leave-requests` | leave.review, status and employee_id filters |
 | POST `/admin/leave-requests/{id}/{approve, reject}` | leave.review, optional review_note |
-| GET, POST `/attendance-corrections` | corrections.self. POST accepts attendance_date, reason, and one or both requested_clock_in_at/requested_clock_out_at as branch-local YYYY-MM-DDTHH:mm |
-| POST `/attendance-corrections/{id}/cancel` | Owner of a pending request |
-| GET `/admin/attendance-corrections` | corrections.review, status and employee_id filters |
-| POST `/admin/attendance-corrections/{id}/{approve, reject}` | corrections.review, optional review_note |
 | GET `/admin/attendances`, `/admin/attendances/{id}` | attendances.view. Raw event IPs require audit.view |
 | GET `/admin/reports/{daily, weekly, monthly, late, absence, leave, missing-clock-out}` | reports.view |
 | GET `/admin/reports/{employee, department, branch}/{id}` | reports.view |

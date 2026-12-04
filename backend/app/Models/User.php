@@ -23,10 +23,6 @@ class User extends Authenticatable
     }
 
 
-    public function attendanceCorrections()
-    {
-        return $this->hasMany(AttendanceCorrection::class, 'reviewed_by');
-    }
 
     public function leaveRequests()
     {

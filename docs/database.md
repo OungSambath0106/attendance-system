@@ -163,6 +163,13 @@ $table->timestamps();
 
 ## attendances
 
+Automatic clock-out adds `is_auto_clock_out`, `is_missing_clock_out`,
+`auto_clock_out_at`, `clock_out_method`, and
+`auto_clock_out_reason`. The original attendance date is preserved. A
+corrected closure keeps the historical flags and cutoff. The automatic method
+and open overdue punches drive unresolved counts. Provisional
+`working_minutes` are excluded from confirmed report totals.
+
 ```php
 $table->id();
 $table->foreignId('employee_id')->constrained('employees')->restrictOnDelete();
@@ -194,6 +201,11 @@ $table->timestamps();
 
 ## attendance_logs
 
+A system clock-out uses `source=system`, a deterministic request ID, and
+nullable IP, user agent, and network fields. `event_at` is the cutoff in
+UTC and `created_at` is the actual processing time. Corrections leave these
+events intact.
+
 ```php
 $table->id();
 $table->foreignId('attendance_id')->constrained('attendances')->restrictOnDelete();
@@ -211,6 +223,10 @@ $table->timestamp('created_at')->useCurrent();
 ```
 
 ## attendance_corrections
+
+Archived table retained with its foreign keys. The application exposes no
+read or write endpoints for these rows. Existing attendance timestamps,
+clock-out methods, and audit logs remain part of attendance history.
 
 ```php
 $table->id();

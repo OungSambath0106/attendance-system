@@ -14,17 +14,38 @@ class SystemController
 
     public function notifications(Request $request)
     {
-        return ['success' => true, 'data' => $request->user()->notifications()->paginate(20), 'unread' => $request->user()->unreadNotifications()->count()];
+        $query = $this->visibleNotifications($request);
+        if ($request->boolean('dropdown')) {
+            $query->whereNull('dismissed_at');
+        }
+        return ['success' => true, 'data' => (clone $query)->paginate(20), 'unread' => $query->whereNull('read_at')->count()];
+    }
+
+    public function dismissNotification(Request $request, string $id)
+    {
+        $notification = $this->visibleNotifications($request)->findOrFail($id);
+        $request->user()->notifications()->whereKey($notification->id)->whereNull('dismissed_at')
+            ->update(['dismissed_at' => now()]);
+
+        return response()->noContent();
     }
 
     public function read(Request $request, ?string $id = null)
     {
         if ($id) {
-            $request->user()->notifications()->findOrFail($id)->markAsRead();
+            $this->visibleNotifications($request)->findOrFail($id)->markAsRead();
         } else {
-            $request->user()->unreadNotifications()->update(['read_at' => now()]);
+            $this->visibleNotifications($request)->whereNull('read_at')->update(['read_at' => now()]);
         }
         return ['success' => true, 'data' => null];
+    }
+
+    private function visibleNotifications(Request $request)
+    {
+        return $request->user()->notifications()->where(fn ($query) => $query->whereNull('data->event')
+            ->orWhereNotIn('data->event', ['correction_submitted', 'correction_approved', 'correction_rejected']))
+            ->when(!$request->user()->can('attendances.view'),
+            fn ($query) => $query->where(fn ($events) => $events->whereNull('data->event')->orWhere('data->event', '!=', 'missed_clock_out')));
     }
 
     public function branding()

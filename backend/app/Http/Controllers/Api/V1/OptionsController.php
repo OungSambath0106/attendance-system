@@ -17,15 +17,16 @@ class OptionsController
             ]];
         }
         [$class, $permissions] = match ($resource) {
-            'branches' => [Branch::class, ['branches.manage', 'employees.manage', 'networks.create', 'networks.update', 'holidays.manage', 'attendances.view', 'reports.view']],
+            'branches' => [Branch::class, ['branches.manage', 'employees.manage', 'networks.view', 'networks.create', 'networks.update', 'holidays.manage', 'attendances.view', 'reports.view']],
             'departments' => [Department::class, ['positions.manage', 'departments.manage', 'employees.manage', 'attendances.view', 'reports.view']],
             'positions' => [Position::class, ['positions.manage', 'employees.manage', 'attendances.view', 'reports.view']],
-            'employees' => [Employee::class, ['employees.manage', 'attendances.view', 'reports.view', 'leave.review', 'corrections.review']],
+            'employees' => [Employee::class, ['employees.manage', 'attendances.view', 'reports.view', 'leave.review']],
             default => abort(404),
         };
         abort_unless($request->user()->canAny($permissions), 403);
         $employee = $class === Employee::class;
-        $includeInactive = $request->boolean('include_inactive') && $request->user()->canAny(['attendances.view', 'reports.view']);
+        $inactivePermissions = $resource === 'branches' ? ['attendances.view', 'reports.view', 'networks.view'] : ['attendances.view', 'reports.view'];
+        $includeInactive = $request->boolean('include_inactive') && $request->user()->canAny($inactivePermissions);
         $query = $class::query();
         if ($request->filled('id')) {
             $query->whereKey($request->integer('id'));

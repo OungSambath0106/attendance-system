@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CalendarClock, Image, KeyRound, Pencil, Plus, Shield, ToggleLeft, ToggleRight } from 'lucide-react'
+import { CalendarClock, Image, KeyRound, Pencil, Plus, Shield, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react'
 import ActionIcon from '../../components/common/ActionIcon'
 import ReferenceSelect from '../../components/common/ReferenceSelect'
 import { Link } from 'react-router-dom'
@@ -93,12 +93,16 @@ export default function Catalog({ module }) {
       if (kind === 'status') await api.patch(`/admin/allowed-networks/${row.id}/status`, { is_active: !row.is_active })
       if (kind === 'reset') await api.post(`/admin/employees/${row.id}/reset-password`, extra)
       if (kind === 'roles') await api.put(`/admin/users/${row.user_id}/roles`, { roles: extra.roles || roleOptions.data?.assigned })
+      if (kind === 'delete_holiday') await api.delete(`/admin/holidays/${row.id}`)
       if (kind === 'avatar') {
         const form = new FormData()
         form.append('avatar', extra.avatar)
         await api.post(`/admin/employees/${row.id}/avatar`, form)
       }
-      setAction(null); query.refresh(); toast.success(t('saved'))
+      setAction(null)
+      if (kind === 'delete_holiday' && page > 1 && query.data?.data?.length === 1) setPage(page - 1)
+      else query.refresh()
+      toast.success(t(kind === 'delete_holiday' ? 'holiday_deleted' : 'saved'))
     } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
   }
   const openAction = (kind, row) => { setExtra({}); setAction({ kind, row }) }
@@ -108,9 +112,12 @@ export default function Catalog({ module }) {
     <div className="panel stack">
       <div className="filter-grid">
         {module !== 'roles' && <Field label={t('search')} type="search" value={input} onChange={event => setInput(event.target.value)} />}
-        {networks && <><Field label={t('branch_id')} type="number" min="1" onChange={event => { setPage(1); setFilter(old => ({ ...old, branch_id: event.target.value || undefined })) }} />
+        {networks && <>
+          <ReferenceSelect field={{ key: 'branch_id', resource: 'branches', optional: true }}
+            value={filter.branch_id} includeInactive change={branchId => { setPage(1); setFilter(old => ({ ...old, branch_id: branchId || undefined })) }} />
           <Field label={t('status')}><select onChange={event => { setPage(1); setFilter(old => ({ ...old, is_active: event.target.value || undefined })) }}>
-            <option value="">{t('all')}</option><option value="1">{t('active')}</option><option value="0">{t('inactive')}</option></select></Field></>}
+          <option value="">{t('all')}</option><option value="1">{t('active')}</option><option value="0">{t('inactive')}</option></select></Field></>
+        }
         {module === 'holidays' && <Field label={t('year')} type="number" min="1900" max="2100" onChange={event => { setPage(1); setFilter({ year: event.target.value || undefined }) }} />}
       </div>
       {networks && query.request_ip && <p className="muted">{t('server_request_ip')} <strong>{query.request_ip}</strong></p>}
@@ -121,6 +128,7 @@ export default function Catalog({ module }) {
         ...(module === 'roles' ? [{ key: 'permissions', label: t('permissions'), render: row => row.permissions?.length || 0 }] : []),
         { key: 'actions', label: t('actions'), render: row => <div className="row-actions">
           {(!networks || can(user, 'networks.update')) && !(module === 'roles' && protectedRoles.includes(row.name)) && <ActionIcon icon={Pencil} label={t('edit')} onClick={() => setEditor({ item: row })} />}
+          {module === 'holidays' && <ActionIcon icon={Trash2} label={t('delete_holiday')} onClick={() => openAction('delete_holiday', row)} />}
           {networks && can(user, 'networks.change_status') && <ActionIcon icon={row.is_active ? ToggleLeft : ToggleRight} label={t(row.is_active ? 'deactivate' : 'activate')} onClick={() => openAction('status', row)} />}
           {module === 'employees' && <><ActionIcon icon={KeyRound} label={t('reset_password')} onClick={() => openAction('reset', row)} />
             <ActionIcon icon={Image} label={t('avatar')} onClick={() => openAction('avatar', row)} />
@@ -139,7 +147,11 @@ export default function Catalog({ module }) {
             roles: event.target.checked ? [...old.roles || roleOptions.data.assigned, role.name] : (old.roles || roleOptions.data.assigned).filter(name => name !== role.name),
           }))} />)}</QueryResult>}
         {action.kind === 'status' && <p>{action.row.name} · {action.row.ip_address}</p>}
-        <Button type="submit" disabled={busy || action.kind === 'roles' && roleOptions.loading}>{t('confirm')}</Button>
+        {action.kind === 'delete_holiday' && <p>{t('confirm_delete_holiday', { name: action.row.name })}</p>}
+        <div className="modal-actions">
+          {action.kind === 'delete_holiday' && <Button variant="plain" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</Button>}
+          <Button type="submit" disabled={busy || action.kind === 'roles' && roleOptions.loading}>{t('confirm')}</Button>
+        </div>
       </form>
     </Modal>}
   </section>

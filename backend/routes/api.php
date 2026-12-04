@@ -19,6 +19,7 @@ Route::prefix('v1')->group(function () {
             Route::post('my-profile/avatar', [EmployeeController::class, 'uploadOwnAvatar']);
             Route::get('my-schedule', [OfficeScheduleController::class, 'show']);
         });
+        Route::get('my-holidays/calendar', [OrganizationController::class, 'employeeCalendar']);
         Route::prefix('attendance')->middleware('can:attendance.self')->group(function () {
             Route::get('today', [AttendanceController::class, 'today']);
             Route::get('network-status', [AttendanceController::class, 'network']);
@@ -32,22 +33,21 @@ Route::prefix('v1')->group(function () {
         Route::get('notifications', [SystemController::class, 'notifications']);
         Route::patch('notifications/read-all', [SystemController::class, 'read']);
         Route::patch('notifications/{id}/read', [SystemController::class, 'read'])->whereUuid('id');
+        Route::patch('notifications/{id}/dismiss', [SystemController::class, 'dismissNotification'])->whereUuid('id');
         Route::get('leave-types', [RequestWorkflowController::class, 'types'])->middleware('can:leave.self');
         Route::get('leave-requests/{id}', [RequestWorkflowController::class, 'showLeave'])->whereNumber('id');
         Route::get('leave-requests/{id}/attachment', [RequestWorkflowController::class, 'attachment'])->whereNumber('id');
-        foreach (['leave' => 'leave-requests', 'corrections' => 'attendance-corrections'] as $kind => $path) {
-            Route::middleware('can:'.$kind.'.self')->group(function () use ($kind, $path) {
-                Route::get($path, [RequestWorkflowController::class, 'index'])->defaults('kind', $kind);
-                Route::post($path, [RequestWorkflowController::class, 'store'])->defaults('kind', $kind);
-                Route::post($path.'/{id}/cancel', [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('kind', $kind)->defaults('transition', 'cancelled');
-            });
-            Route::middleware('can:'.$kind.'.review')->prefix('admin')->group(function () use ($kind, $path) {
-                Route::get($path, [RequestWorkflowController::class, 'index'])->defaults('kind', $kind)->defaults('admin', true);
-                foreach (['approve' => 'approved', 'reject' => 'rejected'] as $action => $status) {
-                    Route::post($path.'/{id}/'.$action, [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('kind', $kind)->defaults('transition', $status);
-                }
-            });
-        }
+        Route::prefix('leave-requests')->middleware('can:leave.self')->group(function () {
+            Route::get('/', [RequestWorkflowController::class, 'index']);
+            Route::post('/', [RequestWorkflowController::class, 'store']);
+            Route::post('{id}/cancel', [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('transition', 'cancelled');
+        });
+        Route::prefix('admin/leave-requests')->middleware('can:leave.review')->group(function () {
+            Route::get('/', [RequestWorkflowController::class, 'index'])->defaults('admin', true);
+            foreach (['approve' => 'approved', 'reject' => 'rejected'] as $action => $status) {
+                Route::post('{id}/'.$action, [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('transition', $status);
+            }
+        });
 
         Route::prefix('admin')->group(function () {
             Route::get('options/{resource}', OptionsController::class);
@@ -83,6 +83,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('employees/{id}/reset-password', [EmployeeController::class, 'resetPassword'])->whereNumber('id');
             });
             Route::get('holidays/calendar', [OrganizationController::class, 'calendar'])->middleware('can:holidays.manage');
+            Route::delete('holidays/{id}', [OrganizationController::class, 'deleteHoliday'])->whereNumber('id')->middleware('can:holidays.manage');
             foreach (['departments', 'positions', 'branches', 'holidays', 'leave-types'] as $module) {
                 Route::prefix($module)->middleware('can:'.$module.'.manage')->group(function () use ($module) {
                     Route::get('/', [OrganizationController::class, 'index'])->defaults('module', $module);

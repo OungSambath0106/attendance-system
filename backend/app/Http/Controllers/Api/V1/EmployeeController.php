@@ -140,7 +140,7 @@ class EmployeeController
     public function avatar(Request $request, int $id)
     {
         $employee = Employee::findOrFail($id);
-        abort_unless($employee->user_id === $request->user()->id || $request->user()->canAny(['employees.manage', 'dashboard.view']), 404);
+        abort_unless($employee->user_id === $request->user()->id || $request->user()->canAny(['employees.manage', 'dashboard.view', 'attendances.view']), 404);
         $disk = \Illuminate\Support\Facades\Storage::disk('local');
         abort_unless($employee->avatar && $disk->exists($employee->avatar), 404);
         return $disk->response($employee->avatar, headers: ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);

@@ -32,7 +32,7 @@ class ReportController
 
     public function export(Request $request, ReportService $reports)
     {
-        $report = $request->validate(['report' => 'nullable|in:daily,weekly,monthly,late,absence,leave,missing-clock-out'])['report'] ?? 'monthly';
+        $report = $request->validate(['report' => 'nullable|in:daily,weekly,monthly,employee,department,branch,late,absence,leave,missing-clock-out'])['report'] ?? 'monthly';
         [$query, $start, $end] = $reports->query($request, $report);
         $monthly = $report === 'monthly';
         $query = $monthly ? $reports->monthly($query) : $query->with(ReportService::RELATIONS)->orderBy('id');

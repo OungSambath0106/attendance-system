@@ -25,9 +25,6 @@ Artisan::command('attendance:finalize {--days=2}', function (OfficeScheduleServi
             $local = $now->setTimezone($employee->branch->timezone);
             DB::transaction(function () use ($employee, $officeSchedule, $now, $local, $days) {
                 Employee::lockForUpdate()->findOrFail($employee->id);
-                $employee->attendances()->where('status', 'present')->whereNotNull('clock_in_at')
-                    ->whereNull('clock_out_at')->where('scheduled_end_at', '<=', $now->subHours(8))
-                    ->update(['status' => 'incomplete']);
                 for ($i = 0; $i < $days; $i++) {
                     $date = $local->subDays($i)->toDateString();
                     $schedule = $officeSchedule->forDate($employee, $date);
@@ -35,6 +32,10 @@ Artisan::command('attendance:finalize {--days=2}', function (OfficeScheduleServi
                         continue;
                     }
                     $existing = $employee->attendances()->where('attendance_date', $date)->first();
+                    if ($existing?->status === 'absent' && !$existing->clock_in_at && !$existing->clock_out_at
+                        && $officeSchedule->isHoliday($employee, $date)) {
+                        $existing->update(['status' => 'holiday']);
+                    }
                     if (!$existing) {
                         $eligible = $officeSchedule->eligible($employee, $schedule);
                         Attendance::create([...($eligible ?? $schedule), 'status' => $eligible ? 'absent' : $officeSchedule->excludedStatus($employee, $date),
@@ -44,6 +45,27 @@ Artisan::command('attendance:finalize {--days=2}', function (OfficeScheduleServi
             }, 3);
         }
     });
-})->purpose('Record ended-shift absences and flag missing clock-outs after eight hours');
+})->purpose('Record ended-shift absences');
 
 Schedule::command('attendance:finalize')->everyFifteenMinutes()->withoutOverlapping();
+
+Artisan::command('attendance:auto-clock-out {--check-database}', function (\App\Services\AutoClockOutService $service) {
+    if ($this->option('check-database')) {
+        if (DB::connection()->getDriverName() !== 'mysql'
+            || !\Illuminate\Support\Facades\Schema::hasColumn('attendances', 'is_auto_clock_out')) {
+            $this->error('Start MySQL and apply pending migrations before starting development services.');
+            return 1;
+        }
+        return 0;
+    }
+    ['processed' => $processed, 'failed' => $failed] = $service->process();
+    $this->info("Automatic clock-outs: $processed processed, $failed failed.");
+    return $failed > 0 ? 1 : 0;
+})->purpose('Close overdue attendance records and notify authorized administrators');
+
+Schedule::command('attendance:auto-clock-out')->dailyAt('00:00')->timezone(Attendance::CUTOFF_TIMEZONE)
+    ->withoutOverlapping(10)->createMutexNameUsing('attendance:auto-clock-out');
+Schedule::command('attendance:auto-clock-out')->everyMinute()->timezone(Attendance::CUTOFF_TIMEZONE)
+    ->skip(fn () => CarbonImmutable::now(Attendance::CUTOFF_TIMEZONE)->format('H:i') === '00:00')
+    ->withoutOverlapping(10)->createMutexNameUsing('attendance:auto-clock-out')
+    ->description('Recover overdue clock-outs and close ended overnight shifts');

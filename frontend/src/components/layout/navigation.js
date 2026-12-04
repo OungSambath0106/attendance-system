@@ -1,4 +1,4 @@
-import { Activity, Bell, Building2, CalendarClock, CalendarDays, ClipboardList, Clock3, FileChartColumn, ShieldCheck, Home, Network, Settings, Shield, Users, Briefcase, MapPin, UserRound } from 'lucide-react'
+import { Activity, Bell, Building2, CalendarClock, CalendarDays, ClipboardList, FileChartColumn, ShieldCheck, Home, Network, Settings, Shield, Users, Briefcase, MapPin, UserRound } from 'lucide-react'
 
 export const adminLinks = [
   ['dashboard', '', 'dashboard.view', Home],
@@ -7,7 +7,6 @@ export const adminLinks = [
   ['positions', 'positions', 'positions.manage', Briefcase],
   ['branches', 'branches', 'branches.manage', MapPin],
   ['attendance', 'attendances', 'attendances.view', ClipboardList],
-  ['corrections', 'attendance-corrections', 'corrections.review', Clock3],
   ['networks', 'allowed-networks', 'networks.view', Network],
   ['leave_requests', 'leave-requests', 'leave.review', CalendarDays],
   ['leave_types', 'leave-types', 'leave-types.manage', ClipboardList],
@@ -24,7 +23,7 @@ export const employeeLinks = [
   ['leave', 'leave', 'leave.self', CalendarDays],
   ['profile', 'profile', 'profile.self', UserRound],
   ['schedule', 'schedule', 'profile.self', CalendarClock],
-  ['corrections', 'corrections', 'corrections.self', Clock3],
+  ['holidays', 'holidays', null, CalendarDays],
   ['notifications', 'notifications', null, Bell],
 ]
 export const can = (user, permission) => !permission || (Array.isArray(permission) ? permission.some(item => user?.permissions?.includes(item)) : user?.permissions?.includes(permission))

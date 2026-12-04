@@ -33,10 +33,6 @@ class Employee extends Model
         return $this->hasMany(Attendance::class, 'employee_id');
     }
 
-    public function attendanceCorrections()
-    {
-        return $this->hasMany(AttendanceCorrection::class, 'employee_id');
-    }
 
     public function leaveRequests()
     {

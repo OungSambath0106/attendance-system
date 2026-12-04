@@ -8,33 +8,29 @@ import { api, errorText } from '../../api/axios'
 import ActionIcon from '../../components/common/ActionIcon'
 import { Badge, Button, DataTable, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
 import { useQuery } from '../../hooks/useQuery'
-import { dateOnly, formatTime } from '../../utils/dateUtils'
+import { dateOnly } from '../../utils/dateUtils'
 
-function RequestForm({ leave, path, saved, close }) {
+function RequestForm({ path, saved, close }) {
   const { t } = useTranslation()
-  const types = useQuery(leave ? '/leave-types' : null)
+  const types = useQuery('/leave-types')
   const { register, watch, handleSubmit, setError, formState: { isSubmitting, errors } } = useForm({
     defaultValues: { start_portion: 'full_day', end_portion: 'full_day' },
   })
   const [startDate, endDate] = watch(['start_date', 'end_date'])
   const multiDay = Boolean(startDate && endDate && endDate > startDate)
   const portionOptions = ['full_day', 'morning', 'afternoon'].map(value => <option key={value} value={value}>{t(value)}</option>)
-  return <Modal title={t(leave ? 'leave' : 'corrections')} close={close}>
+  return <Modal title={t('leave')} close={close}>
     <form className="stack" onSubmit={handleSubmit(async values => {
       try {
-        if (leave) {
-          const form = new FormData()
-          const portions = multiDay ? values : { ...values, end_portion: values.start_portion }
-          Object.entries(portions).forEach(([key, value]) => { if (key !== 'attachment') form.append(key, value) })
-          if (values.attachment?.[0]) form.append('attachment', values.attachment[0])
-          await api.post(path, form)
-        } else {
-          await api.post(path, values)
-        }
+        const form = new FormData()
+        const portions = multiDay ? values : { ...values, end_portion: values.start_portion }
+        Object.entries(portions).forEach(([key, value]) => { if (key !== 'attachment') form.append(key, value) })
+        if (values.attachment?.[0]) form.append('attachment', values.attachment[0])
+        await api.post(path, form)
         toast.success(t('saved')); saved()
       } catch (error) { setError('root', { message: errorText(error) }) }
     })}>
-      <div className="form-grid">{leave ? <>
+      <div className="form-grid">
         <Field label={t('leave_type_id')}><select required {...register('leave_type_id')}><option value="">{t('select_option')}</option>{types.data?.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}</select></Field>
         {['start_date', 'end_date'].map(key => <Field key={key} label={t(key)} type="date" required {...register(key)} />)}
         <Field label={t(multiDay ? 'start_portion' : 'day_portion_single')}>
@@ -44,10 +40,7 @@ function RequestForm({ leave, path, saved, close }) {
           <select {...register('end_portion')}>{portionOptions}</select>
         </Field>}
         <Field label={t('attachment')} type="file" accept="application/pdf,image/jpeg,image/png" {...register('attachment')} />
-      </> : <>
-        <Field label={t('date')} type="date" required {...register('attendance_date')} />
-        {['requested_clock_in_at', 'requested_clock_out_at'].map(key => <Field key={key} label={t(key)} type="datetime-local" {...register(key)} />)}
-      </>}</div>
+      </div>
       <Field label={t('reason')}><textarea required maxLength={4000} {...register('reason')} /></Field>
       {errors.root && <p className="error" role="alert">{errors.root.message}</p>}
       <Button type="submit" disabled={isSubmitting}>{t('submit')}</Button>
@@ -83,9 +76,9 @@ function LeaveDetails({ id, close }) {
   </QueryResult></Modal>
 }
 
-export default function Requests({ leave = false, admin = false }) {
-  const { t, i18n } = useTranslation()
-  const path = `${admin ? '/admin' : ''}/${leave ? 'leave-requests' : 'attendance-corrections'}`
+export default function Requests({ admin = false }) {
+  const { t } = useTranslation()
+  const path = `${admin ? '/admin' : ''}/leave-requests`
   const [params, setParams] = useSearchParams()
   const requestId = params.get('request')
   function selectRequest(id) {
@@ -111,32 +104,27 @@ export default function Requests({ leave = false, admin = false }) {
     } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
   }
 
-  return <section className="stack"><div className="page-heading"><h1>{t(leave ? 'leave_requests' : 'corrections')}</h1>
+  return <section className="stack"><div className="page-heading"><h1>{t('leave_requests')}</h1>
     {!admin && <Button onClick={() => setCreate(true)}><Plus size={18} />{t('create')}</Button>}</div>
     <div className="panel stack"><div className="filter-grid"><Field label={t('status')}><select value={status} onChange={event => { setPage(1); setStatus(event.target.value) }}>
       <option value="">{t('all')}</option>{['pending', 'approved', 'rejected', 'cancelled'].map(value => <option value={value} key={value}>{t(value)}</option>)}</select></Field></div>
       <QueryResult query={query}><DataTable rows={query.data?.data} columns={[
         ...(admin ? [{ key: 'employee', label: t('employee'), render: row => row.employee?.user?.name }] : []),
-        ...(leave ? [
           { key: 'leave_type', label: t('leave_type_id'), render: row => row.leave_type?.name },
           { key: 'range', label: t('date'), render: row => `${dateOnly(row.start_date)} – ${dateOnly(row.end_date)}` },
           { key: 'total_days', label: t('total_days') },
           { key: 'portions', label: t('day_portion'), render: row => `${t(row.start_portion)} / ${t(row.end_portion)}` },
-        ] : [
-          { key: 'attendance_date', label: t('date'), render: row => dateOnly(row.attendance_date) },
-          ...['requested_clock_in_at', 'requested_clock_out_at'].map(key => ({ key, label: t(key), render: row => formatTime(row[key], row.timezone || 'Asia/Phnom_Penh', i18n.language) })),
-        ]),
         { key: 'reason', label: t('reason') }, { key: 'review_note', label: t('review_note') },
         { key: 'status', label: t('status'), render: row => <Badge value={row.status} /> },
         { key: 'actions', label: t('actions'), render: row => <div className="row-actions">
-          {leave && <ActionIcon icon={Eye} label={t('details')} onClick={() => selectRequest(row.id)} />}
-          {leave && row.has_attachment && <ActionIcon icon={Paperclip} label={t('attachment')} href={`/api/v1/leave-requests/${row.id}/attachment`} />}
+          <ActionIcon icon={Eye} label={t('details')} onClick={() => selectRequest(row.id)} />
+          {row.has_attachment && <ActionIcon icon={Paperclip} label={t('attachment')} href={`/api/v1/leave-requests/${row.id}/attachment`} />}
           {row.status === 'pending' && (admin ? ['approve', 'reject'] : ['cancel']).map(action => <ActionIcon key={action} icon={action === 'approve' ? Check : X} label={t(action)} onClick={() => edit(row, action)} />)}
         </div> },
       ]} /><Pagination data={query.data} onChange={setPage} /></QueryResult>
     </div>
-    {leave && requestId && /^\d+$/.test(requestId) && <LeaveDetails key={requestId} id={requestId} close={() => selectRequest(null)} />}
-    {create && <RequestForm leave={leave} path={path} close={() => setCreate(false)} saved={() => { setCreate(false); query.refresh() }} />}
+    {requestId && /^\d+$/.test(requestId) && <LeaveDetails key={requestId} id={requestId} close={() => selectRequest(null)} />}
+    {create && <RequestForm path={path} close={() => setCreate(false)} saved={() => { setCreate(false); query.refresh() }} />}
     {review && <Modal title={t(review.action)} close={() => setReview(null)}><form className="stack" onSubmit={transition}>
       <p>{review.row.reason}</p>
       {admin && <Field label={t('review_note')}><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>}

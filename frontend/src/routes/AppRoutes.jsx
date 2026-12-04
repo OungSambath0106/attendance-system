@@ -10,9 +10,10 @@ import { definitions } from '../pages/admin/catalogDefinitions'
 
 const AdminDashboard = lazy(() => import('../pages/admin/Dashboard'))
 const EmployeeDashboard = lazy(() => import('../pages/employee/Dashboard'))
-const HolidayCalendar = lazy(() => import('../pages/admin/HolidayCalendar'))
+const HolidayCalendar = lazy(() => import('../pages/shared/HolidayCalendar'))
 const Catalog = lazy(() => import('../pages/admin/Catalog.jsx'))
 const Attendance = lazy(() => import('../pages/shared/AttendanceList'))
+const AttendanceDetail = lazy(() => import('../pages/shared/AttendanceList').then(module => ({ default: module.AttendanceDetailPage })))
 const Requests = lazy(() => import('../pages/shared/Requests'))
 const Profile = lazy(() => import('../pages/employee/Profile'))
 const Schedule = lazy(() => import('../pages/employee/Schedule'))
@@ -60,12 +61,12 @@ export default function AppRoutes() {
       <Route path="admin" element={<PortalLayout admin />}>
         <Route index element={<AdminIndex />} />
         {Object.keys(definitions).map(module => <Route key={module} path={module} element={gate(adminLinks.find(([, path]) => path === module)?.[2], <Catalog key={module} module={module} />)} />)}
-        <Route path="holidays/calendar" element={gate('holidays.manage', <HolidayCalendar />)} />
+        <Route path="holidays/calendar" element={gate('holidays.manage', <HolidayCalendar admin />)} />
         <Route path="attendances" element={gate('attendances.view', <Attendance admin />)} />
         <Route path="attendances/employee/:employeeId" element={gate('attendances.view', <Attendance admin />)} />
+        <Route path="attendances/:id" element={gate('attendances.view', <AttendanceDetail />)} />
         <Route path="reports" element={gate('reports.view', <Attendance admin reporting />)} />
-        <Route path="leave-requests" element={gate('leave.review', <Requests key="admin-leave" admin leave />)} />
-        <Route path="attendance-corrections" element={gate('corrections.review', <Requests key="admin-corrections" admin />)} />
+        <Route path="leave-requests" element={gate('leave.review', <Requests admin />)} />
         <Route path="activity-logs" element={gate('audit.view', <ActivityLogs />)} />
         <Route path="settings" element={gate(['settings.manage', 'office-schedule.manage'], <Settings />)} />
         <Route path="permissions" element={gate('roles.manage', <Permissions />)} />
@@ -75,10 +76,10 @@ export default function AppRoutes() {
       <Route path="employee" element={<PortalLayout />}>
         <Route index element={gate('attendance.self', <EmployeeDashboard />)} />
         <Route path="history" element={gate('attendance.self', <Attendance />)} />
-        <Route path="leave" element={gate('leave.self', <Requests key="leave" leave />)} />
-        <Route path="corrections" element={gate('corrections.self', <Requests key="corrections" />)} />
+        <Route path="leave" element={gate('leave.self', <Requests />)} />
         <Route path="profile" element={gate('profile.self', <Profile />)} />
         <Route path="schedule" element={gate('profile.self', <Schedule />)} />
+        <Route path="holidays" element={<HolidayCalendar />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="*" element={<ErrorPage />} />
       </Route>
