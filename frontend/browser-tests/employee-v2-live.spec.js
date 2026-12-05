@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect as baseExpect, test } from '@playwright/test'
 
 const fixturePath = process.env.ATTENDANCE_V2_QA_FIXTURE
-const screenshotDirectory = process.env.ATTENDANCE_V2_QA_SCREENSHOTS || '../docs/versions/screenshots'
+const expect = baseExpect.configure({ timeout: 15_000 })
+const screenshotDirectory = process.env.ATTENDANCE_V2_QA_SCREENSHOTS || '../docs/versions/screenshots-2.0.1'
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 test.describe.configure({ timeout: 180_000 })
 
@@ -20,9 +21,9 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
   }
   const screen = async (page, name) => {
     const path = new URL(page.url()).pathname
-    if (path === '/employee') await expect(page.locator('.emp-stat-grid')).toBeVisible({ timeout: 15_000 })
+    if (path === '/employee') await expect(page.locator('.emp-mini-stats')).toBeVisible({ timeout: 15_000 })
     if (path === '/employee/profile') await expect(page.locator('.profile-identity')).toBeVisible({ timeout: 15_000 })
-    if (name === 'leave-management') await expect(page.locator('.emp-stat-grid strong').first()).toHaveText('1')
+    if (name === 'leave-management') await expect(page.locator('.emp-leave-summary > strong').first()).toHaveText('1')
     await page.screenshot({ path: resolve(screenshotDirectory, `${name}.png`), animations: 'disabled', fullPage: !(await page.locator('dialog[open]').count()) })
   }
   const heading = page => page.locator('main h1')
@@ -74,8 +75,28 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
     const clockIn = office.getByRole('button', { name: 'Clock In', exact: true })
     const clockOut = office.getByRole('button', { name: 'Clock Out', exact: true })
     await expect(clockIn).toBeEnabled()
+    await expect(office.locator('.emp-brand-logo')).toHaveCSS('width', '34px')
+    await expect(office.locator('.emp-hero')).toHaveCSS('background-color', 'rgb(20, 42, 82)')
+    await expect(office.locator('.emp-hero')).toHaveCSS('border-radius', '24px')
+    await expect(office.locator('.emp-action-ring')).toHaveCSS('width', '130px')
+    await expect(clockIn).toHaveCSS('width', '94px')
+    await expect(office.locator('.emp-dock .emp-nav-outside span')).toHaveCSS('width', '42px')
+    for (const width of [375, 390, 393, 430]) {
+      await office.setViewportSize({ width, height: 844 })
+      const positions = []
+      for (const selector of ['.emp-welcome', '.emp-hero', '.emp-times', '.emp-home-outside', '.emp-home-month']) {
+        positions.push((await office.locator(selector).boundingBox()).y)
+      }
+      expect(positions).toEqual([...positions].sort((left, right) => left - right))
+    }
+    await office.setViewportSize(mobile)
     await screen(office, 'mobile-home-before-clock-in')
-    for (const width of [320, 360, 375, 390, 430, 768, 1024, 1280, 1440, 1920]) {
+    await office.locator('.emp-dock').screenshot({ path: resolve(screenshotDirectory, 'bottom-navigation.png') })
+    for (const width of [375, 393, 430]) {
+      await office.setViewportSize({ width, height: 844 })
+      await screen(office, `mobile-home-${width}`)
+    }
+    for (const width of [320, 360, 375, 390, 393, 430, 768, 1024, 1280, 1440, 1920]) {
       await office.setViewportSize({ width, height: 900 })
       await expect.poll(() => office.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       await expect(office.locator(width < 1024 ? '.emp-dock' : '.emp-sidebar')).toBeVisible()
@@ -87,15 +108,15 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
     await expect(clockOut).toBeEnabled()
     await screen(office, 'mobile-home-after-clock-in')
     expect((await patch(admin, `admin/allowed-networks/${fixture.networkId}/status`, { is_active: false })).ok()).toBeTruthy()
-    await office.getByRole('button', { name: 'Retry Network Check' }).click()
-    await expect(office.getByText('Unauthorized Network', { exact: true })).toBeVisible()
+    await office.reload()
+    await expect(office.getByText('Outside company network', { exact: true })).toBeVisible()
     await expect(clockOut).toBeEnabled()
     await clockOut.click()
     await expect(office.getByText('Attendance Completed', { exact: true }).first()).toBeVisible()
     await screen(office, 'mobile-home-after-clock-out')
 
     await login(outside, fixture.outside, '/employee')
-    await expect(outside.getByText('Unauthorized Network', { exact: true })).toBeVisible()
+    await expect(outside.getByText('Outside company network', { exact: true })).toBeVisible()
     await expect(outside.getByRole('button', { name: 'Clock In', exact: true })).toBeDisabled()
     await screen(outside, 'unauthorized-network')
     await outside.getByRole('button', { name: 'Go Outside', exact: true }).click()
@@ -138,6 +159,11 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
 
     await open(office, '/employee/history', p => p.locator('.emp-calendar'))
     await screen(office, 'attendance-history')
+    await office.getByRole('button', { name: 'Filter', exact: true }).click()
+    const historyFilter = office.getByRole('dialog', { name: 'Filter' })
+    await expect(historyFilter.getByLabel('Start date')).toBeVisible()
+    await historyFilter.getByRole('button', { name: 'Apply Filters' }).click()
+    await expect(office.locator('.emp-calendar')).toBeVisible()
     await open(outside, '/employee/outside-attendances', p => p.getByText('Property Inspection', { exact: true }))
     await screen(outside, 'outside-attendance-history')
     await outside.getByRole('link', { name: 'View Details', exact: true }).click({ timeout: 10_000 })
@@ -154,8 +180,14 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
     const requested = office.waitForResponse(response => response.url().endsWith('/api/v1/leave-requests') && response.request().method() === 'POST')
     await leaveForm.getByRole('button', { name: 'Submit', exact: true }).click()
     expect((await requested).status()).toBe(201)
-    await expect(office.getByText('QA personal appointment', { exact: true })).toBeVisible()
+    await expect(office.locator('.emp-leave-card').first()).toBeVisible()
     await screen(office, 'leave-management')
+    await office.locator('.emp-leave-card').first().click()
+    const leaveDetails = office.getByRole('dialog')
+    await expect(leaveDetails.getByText('QA personal appointment', { exact: true })).toBeVisible()
+    await leaveDetails.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await office.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click()
+    await expect(office.locator('.emp-leave-card').first()).toContainText(/cancelled/i)
     await open(office, '/employee/holidays', p => p.locator('.holiday-calendar'))
     await screen(office, 'holidays')
     await open(office, '/employee/schedule', p => p.getByRole('heading', { name: 'Monday' }))
@@ -163,6 +195,10 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
     const version = readFileSync(new URL('../../VERSION', import.meta.url), 'utf8').trim()
     await open(office, '/employee/profile', p => p.getByText(`Version ${version}`, { exact: true }))
     await screen(office, 'employee-profile')
+    await office.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect.poll(() => office.evaluate(() => document.querySelector('.emp-version').getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual((await office.locator('.emp-dock').boundingBox()).y)
+    await office.screenshot({ path: resolve(screenshotDirectory, 'profile-version-footer.png'), animations: 'disabled' })
     await open(office, '/employee/notifications', p => p.getByRole('button', { name: /Your leave was approved/ }))
     await screen(office, 'notifications')
     await office.getByRole('button', { name: /mark all/i }).click()
@@ -170,16 +206,23 @@ test('renders employee V2 and checks attendance against isolated Laravel', async
     await office.getByRole('button', { name: /theme/i }).click()
     await expect(office.locator('html')).toHaveClass(/dark/)
     await open(office, '/employee', p => p.locator('.emp-hero'))
+    await expect(office.locator('.emp-shell')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
     await screen(office, 'dark-mode')
-    await open(office, '/employee/profile', p => p.locator('summary[aria-label="Language"]'))
+    for (const width of [375, 393, 430]) {
+      await office.setViewportSize({ width, height: 844 })
+      await expect.poll(() => office.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await screen(office, `dark-home-${width}`)
+    }
+    await office.setViewportSize(mobile)
+    await open(office, '/employee/profile', p => p.getByRole('button', { name: 'Language', exact: true }))
     await office.getByRole('button', { name: /theme/i }).click()
-    await office.locator('summary[aria-label="Language"]').click()
+    await office.getByRole('button', { name: 'Language', exact: true }).click()
     await office.getByRole('button', { name: 'ខ្មែរ' }).click()
     await open(office, '/employee', p => p.locator('.emp-hero'))
     await expect(office.locator('html')).toHaveAttribute('lang', 'km')
     await screen(office, 'khmer-language')
     await open(office, '/employee/profile', p => p.locator('.emp-version'))
-    await office.locator('.emp-profile-menu').getByRole('button').last().click()
+    await office.locator('main > section > button').last().click()
     await expect(office).toHaveURL(`${baseURL}/login`)
     expect(errors).toEqual([])
   } finally {

@@ -1,22 +1,29 @@
 import { useRef, useState } from 'react'
-import { Bell, CalendarClock, CalendarDays, Camera, ChevronRight, KeyRound, LogOut, MapPin } from 'lucide-react'
+import { Bell, CalendarClock, CalendarDays, Camera, ChevronRight, Languages, LockKeyhole, LogOut, MapPin, Moon, Sun, UserRound } from 'lucide-react'
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
 import { api, errorText } from '../../api/axios'
-import { Button, Field, QueryResult } from '../../components/common/UI'
+import { Button, Field, Modal, QueryResult } from '../../components/common/UI'
 import { useAuth } from '../../hooks/useAuth'
-import { Preferences } from '../../layouts/PortalLayout'
 import { can } from '../../components/layout/navigation'
 import { appVersion } from '../../appVersion'
 
 export default function Profile() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { profile } = useOutletContext()
   const { logout, user } = useAuth()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [languageOpen, setLanguageOpen] = useState(false)
+  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark')
+  function toggleTheme() {
+    document.documentElement.classList.toggle('dark', !dark)
+    localStorage.setItem('theme', dark ? 'light' : 'dark')
+    setDark(!dark)
+  }
   const photoInput = useRef(null)
   async function signOut() {
     try { await logout(); navigate('/login', { replace: true }) }
@@ -48,10 +55,11 @@ export default function Profile() {
     try {
       await api.put('/my-profile', data)
       profile.refresh()
+      setEditing(false)
       toast.success(t('saved'))
     } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
   }
-  return <section className="stack"><h1>{t('profile')}</h1><QueryResult query={profile}>{profile.data && <form className="panel stack" onSubmit={event => submit(event)}>
+  return <section className="stack"><h1>{t('ref_profile')}</h1><QueryResult query={profile}>{profile.data && <section className="panel">
     <div className="profile-identity">
       <button className="profile-photo-button" type="button" aria-label={t('change_profile_photo')}
         title={t('change_profile_photo')} aria-busy={uploading} disabled={uploading}
@@ -62,27 +70,35 @@ export default function Profile() {
         <span className="profile-photo-camera" aria-hidden="true"><Camera size={16} /></span>
       </button>
       <input ref={photoInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadPhoto} hidden />
-      <h2>{profile.data.user.name} · {profile.data.employee_code}</h2>
-      <p>{profile.data.user.email}</p>
-      <p className="muted">{[profile.data.position?.name, profile.data.department?.name, profile.data.branch?.name].filter(Boolean).join(' · ')}</p>
+      <h2>{profile.data.user.name}</h2>
+      <p>{profile.data.position?.name}</p>
+      <p className="muted">{[profile.data.employee_code, profile.data.department?.name, profile.data.branch?.name].filter(Boolean).join(' · ')}</p>
     </div>
-    <h2>{t('emp_personal_information')}</h2>
-    <Field label={t('phone')} name="phone" type="tel" maxLength={30} defaultValue={profile.data.phone ?? ''} />
-    <Button type="submit" disabled={busy}>{t('save')}</Button>
-  </form>}</QueryResult>
-    <section className="panel emp-profile-menu"><Link to="/change-password"><KeyRound size={18} />{t('change_password')}<ChevronRight size={18} /></Link></section>
-    <div className="emp-grid">
-      <section className="panel emp-profile-menu"><h2>{t('emp_work')}</h2>
-        <Link to="/employee/schedule"><CalendarClock size={19} />{t('standard_office_schedule')}<ChevronRight size={18} /></Link>
-        <Link to="/employee/holidays"><CalendarDays size={19} />{t('holidays')}<ChevronRight size={18} /></Link>
-        {can(user, 'outside_attendance.view_own') && <Link to="/employee/outside-attendances"><MapPin size={19} />{t('outside_attendance')}<ChevronRight size={18} /></Link>}
-      </section>
-      <section className="panel stack emp-profile-menu"><h2>{t('emp_preferences')}</h2>
-        <div className="emp-inline"><span>{t('language')} · {t('theme')}</span><Preferences /></div>
-        <Link to="/employee/notifications"><Bell size={19} />{t('notifications')}<ChevronRight size={18} /></Link>
-        <Button variant="plain" onClick={signOut}><LogOut size={19} />{t('logout')}</Button>
-      </section>
-    </div>
+  </section>}</QueryResult>
+    <section className="panel emp-profile-menu">
+      <button type="button" onClick={() => setEditing(true)} disabled={!profile.data}><UserRound size={18} />{t('emp_personal_information')}<ChevronRight className="emp-row-chevron" size={16} /></button>
+      <Link to="/employee/schedule"><CalendarClock size={18} />{t('standard_office_schedule')}<ChevronRight size={16} /></Link>
+      <Link to="/employee/holidays"><CalendarDays size={18} />{t('holidays')}<ChevronRight size={16} /></Link>
+      {can(user, 'outside_attendance.view_own') && <Link to="/employee/outside-attendances"><MapPin size={18} />{t('outside_attendance')}<ChevronRight size={16} /></Link>}
+      <Link to="/employee/notifications"><Bell size={18} />{t('notifications')}<ChevronRight size={16} /></Link>
+      <button type="button" aria-label={t('language')} onClick={() => setLanguageOpen(true)}><Languages size={18} />{t('language')}<span className="muted emp-row-chevron">{i18n.language === 'km' ? 'ខ្មែរ' : 'English'}</span><ChevronRight size={16} /></button>
+      <Link to="/change-password"><LockKeyhole size={18} />{t('change_password')}<ChevronRight size={16} /></Link>
+      <button type="button" aria-label={t('theme')} onClick={toggleTheme}>{dark ? <Moon size={18} /> : <Sun size={18} />}{t('theme')}<span className="muted emp-row-chevron">{t(dark ? 'ref_dark' : 'ref_light')}</span></button>
+    </section>
+    <Button variant="plain" onClick={signOut}><LogOut size={18} />{t('logout')}</Button>
+    {editing && profile.data && <Modal title={t('emp_personal_information')} close={() => setEditing(false)}>
+      <form className="stack" onSubmit={submit}><p>{profile.data.user.email}</p>
+        <Field label={t('phone')} name="phone" type="tel" maxLength={30} defaultValue={profile.data.phone ?? ''} />
+        <Button type="submit" disabled={busy}>{t('save')}</Button>
+      </form>
+    </Modal>}
+    {languageOpen && <Modal title={t('language')} close={() => setLanguageOpen(false)}><div className="stack">
+      {Object.entries({ en: 'English', km: 'ខ្មែរ' }).map(([code, label]) => <Button key={code} variant="plain" aria-pressed={i18n.language === code} onClick={() => {
+        i18n.changeLanguage(code)
+        localStorage.setItem('language', code)
+        setLanguageOpen(false)
+      }}>{label}</Button>)}
+    </div></Modal>}
     <footer className="emp-version"><strong>CARE Attendance</strong><p>{t('emp_version', { version: appVersion })}</p></footer>
   </section>
 }

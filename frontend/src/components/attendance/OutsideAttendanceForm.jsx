@@ -1,3 +1,4 @@
+import { MapPin } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
@@ -95,14 +96,15 @@ function OutsideFields({ purposes, limits, employee, serverTime, closed, saved, 
   }
 
   const size = bytes => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(bytes / 1024)
-  return <form className="stack" onSubmit={submit}>
-    <p>{employee} · {outsideDateTime(serverTime, i18n.language)}</p>
-    <fieldset className="emp-step stack"><legend>1. {t('outside_work_purpose')}</legend>
+  return <form className="stack emp-outside-form" onSubmit={submit}>
+    <p className="muted">{employee} · {outsideDateTime(serverTime, i18n.language)}</p>
+    <fieldset className="emp-step stack"><legend><small>{t('ref_step', { number: '01' })}</small> {t('outside_work_purpose')}</legend>
     <Field label={t('outside_work_purpose')}><select required value={purposeId} disabled={busy} onChange={event => setPurposeId(event.target.value)}>
       <option value="">{t('select')}</option>
       {purposes.map(row => <option key={row.id} value={row.id}>{purposeName(row, i18n.language)}</option>)}
     </select></Field></fieldset>
-    <fieldset className="emp-step stack"><legend>2. {t('outside_evidence')}</legend>
+    <fieldset className="emp-step stack"><legend><small>{t('ref_step', { number: '02' })}</small> {t('outside_evidence')}</legend>
+    {!photo && <p className="muted">{t('ref_compression')}</p>}
     <CameraCapture onPhoto={selectPhoto} hasPhoto={Boolean(photo)} disabled={compressing || busy} />
     {compressing && <p role="status">{t('outside_compressing')}</p>}
     {photoError && <p className="error" role="alert">{t(photoError)}</p>}
@@ -111,8 +113,8 @@ function OutsideFields({ purposes, limits, employee, serverTime, closed, saved, 
       <p>{t('outside_photo_sizes', { original: size(photo.originalSize), compressed: size(photo.compressed.size) })}</p>
       <Button variant="plain" disabled={busy} onClick={() => setPhoto(null)}>{t('outside_remove_photo')}</Button>
     </div>}</fieldset>
-    <fieldset className="emp-step stack"><legend>3. {t('current_location')}</legend>
-      <Button variant="plain" disabled={busy || gps.loading} onClick={gps.capture}>{t(gps.location || gps.error ? 'outside_retry_location' : 'capture_location')}</Button>
+    <fieldset className="emp-step stack"><legend><small>{t('ref_step', { number: '03' })}</small> {t('current_location')}</legend>
+      <Button variant="plain" disabled={busy || gps.loading} onClick={gps.capture}><MapPin size={16} />{t(gps.location || gps.error ? 'outside_retry_location' : 'capture_location')}</Button>
       {gps.loading && <p role="status">{t('outside_locating')}</p>}
       {gps.error && <p className="error" role="alert">{t(gps.error, { meters: limits.max_accuracy_meters })}</p>}
       {!gps.location && !gps.error && !gps.loading && <p className="muted">{t('emp_location_waiting')}</p>}

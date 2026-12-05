@@ -2,6 +2,13 @@
 
 This project uses [Semantic Versioning](https://semver.org/). Use 2.0.1 for compatible fixes, 2.1.0 for compatible features, and 3.0.0 for incompatible releases.
 
+## 2.0.1
+
+- Corrected employee layout, typography, colors and spacing to the written reference specification.
+- Restored the circular attendance action, compact dock, calendar-first history, guided Go Outside steps, and compact Leave and Profile pages.
+- See the [2.0.1 visual verification and screenshots](docs/versions/V2.0.1.md).
+- See the [2.0.1 visual verification and screenshots](docs/versions/V2.0.1.md).
+
 ## 2.0.0 · 2026-12-05
 
 - Redesigned the employee dashboard, responsive navigation, attendance history, Go Outside, leave, holidays, schedule, profile and notifications.

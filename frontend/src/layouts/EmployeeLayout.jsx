@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell } from 'lucide-react'
+import { Bell, CalendarCheck, CalendarDays, House, MapPin, UserRound } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Brand } from './PortalLayout'
@@ -13,6 +13,7 @@ import { useQuery } from '../hooks/useQuery'
 import './employee.css'
 
 const mobilePaths = ['', 'history', 'outside-attendances', 'leave', 'profile']
+const dockIcons = [House, CalendarDays, MapPin, CalendarCheck, UserRound]
 const desktopPaths = ['', 'history', 'outside-attendances', 'leave', 'holidays', 'schedule', 'profile']
 
 export default function EmployeeLayout() {
@@ -55,24 +56,30 @@ export default function EmployeeLayout() {
   }, [branding.data?.default_language])
 
   function links(paths, mobile = false) {
+    const dockLabels = { history: 'ref_history', 'outside-attendances': 'outside', leave: 'ref_dock_leave' }
     return paths.map(path => {
-      const [label, , permission, Icon] = employeeLinks.find(entry => entry[1] === path)
+      const [label, , permission, DefaultIcon] = employeeLinks.find(entry => entry[1] === path)
+      const Icon = mobile ? dockIcons[mobilePaths.indexOf(path)] : DefaultIcon
       const outside = mobile && path === 'outside-attendances'
       if (!can(user, permission)) return null
       return <NavLink key={path} end={!path} to={path ? `/employee/${path}` : '/employee'} className={outside ? 'emp-nav-outside' : undefined}>
-        <span><Icon size={20} aria-hidden="true" /></span>{t(outside ? 'outside' : label)}
+        <span><Icon size={20} aria-hidden="true" /></span>{t(mobile ? dockLabels[path] || label : label)}
       </NavLink>
     })
   }
 
   const employee = profile.data
   return <div className="emp-shell">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <aside className="emp-sidebar"><Brand data={branding.data} loading={branding.loading} />
       <nav aria-label={t('navigation')}>{links(desktopPaths)}</nav>
     </aside>
     <div className="emp-body">
       <header className="emp-header">
-        <Brand data={branding.data} loading={branding.loading} />
+        <div className="emp-brand">
+          {branding.loading ? <span className="emp-brand-logo" /> : <img className="emp-brand-logo" alt="" src={branding.data?.company_logo || '/logo.png'} />}
+          <span><strong>CARE</strong><small>{t('ref_workspace')}</small></span>
+        </div>
         <div className="emp-header-actions">
           <div ref={bell} className="emp-bell">
             <button type="button" className="emp-icon-link" aria-expanded={bellOpen}

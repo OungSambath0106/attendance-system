@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Button, Field, QueryResult } from '../../components/common/UI'
+import { Button, Field, Modal, QueryResult } from '../../components/common/UI'
 import { useQuery } from '../../hooks/useQuery'
 import { AttendanceActivity, AttendanceSummary, attendanceLabels } from './attendanceViews'
 
@@ -22,6 +22,7 @@ export default function History() {
   const [month, setMonth] = useState(() => new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: timezone }).format(new Date()))
   const [selectedDate, setSelectedDate] = useState(null)
   const [values, setValues] = useState({})
+  const [draft, setDraft] = useState(null)
   const first = useQuery('/attendance/history', { month, ...values, page: 1 })
   const second = useQuery(first.data?.last_page > 1 ? '/attendance/history' : null, { month, ...values, page: 2 })
   const summary = useQuery('/attendance/summary', { month, ...values })
@@ -42,18 +43,23 @@ export default function History() {
   const pending = first.loading || (first.data?.last_page > 1 && (second.loading || !second.data && !second.error))
   const history = { ...first, loading: pending, error: first.error || second.error, refresh: second.error ? second.refresh : first.refresh }
   return <section className="stack">
-    <div className="page-heading"><h1>{t('history')}</h1><Link className="button button-plain" to="/employee/holidays">{t('holidays')}</Link></div>
-    <div className="panel filter-grid">
+    <div className="page-heading"><div><h1>{t('history')}</h1><p>{t('ref_history_hint')}</p></div><Button variant="plain" onClick={() => setDraft(values)}><SlidersHorizontal size={16} />{t('ref_filter')}</Button></div>
+    {draft && <Modal title={t('ref_filter')} close={() => setDraft(null)}><form className="stack" onSubmit={event => {
+      event.preventDefault(); setValues(draft); setSelectedDate(null); setDraft(null)
+    }}>
+    <div className="filter-grid">
       {Object.entries(filters).map(([key, options]) => <Field label={t(key)} key={key}>
-        <select value={values[key] || ''} onChange={event => { setSelectedDate(null); setValues({ ...values, [key]: event.target.value || undefined }) }}>
+        <select value={draft[key] || ''} onChange={event => { setSelectedDate(null); setDraft({ ...draft, [key]: event.target.value || undefined }) }}>
           <option value="">{t('all')}</option>{options.map(value => <option key={value} value={value}>{t(key === 'clock_out_filter' ? filterLabels[value] || value : value)}</option>)}
         </select>
       </Field>)}
-      {['start_date', 'end_date'].map(key => <Field key={key} label={t(key)} type="date" value={values[key] || ''} onChange={event => {
-        setSelectedDate(null); setValues({ ...values, [key]: event.target.value || undefined })
+      {['start_date', 'end_date'].map(key => <Field key={key} label={t(key)} type="date" value={draft[key] || ''} onChange={event => {
+        setSelectedDate(null); setDraft({ ...draft, [key]: event.target.value || undefined })
       }} />)}
     </div>
-    <div className="emp-grid">
+    <div className="modal-actions"><Button variant="plain" onClick={() => setDraft({})}>{t('ref_reset')}</Button><Button type="submit">{t('ref_apply')}</Button></div>
+    </form></Modal>}
+    <div className="emp-history-grid">
       <div className="stack">
         <section className="panel stack">
           <div className="emp-month-controls">
@@ -78,14 +84,15 @@ export default function History() {
           </QueryResult>
           <div className="emp-inline">{legend.map(label => <span className="emp-inline muted" key={label}><i className={`emp-marker emp-marker-${label}`} aria-hidden="true" />{t(label)}</span>)}</div>
         </section>
-        <section className="panel"><h2>{t('monthly_summary')}</h2><QueryResult query={summary}>
-          <AttendanceSummary rows={summary.data} />
-        </QueryResult></section>
       </div>
       <section className="stack"><div className="page-heading"><h2>{t('recent_attendance')}</h2>
         {selectedDate && <Button variant="plain" onClick={() => setSelectedDate(null)}>{t('all')}</Button>}</div>
         <QueryResult query={history}><AttendanceActivity rows={activeRows} /></QueryResult>
       </section>
     </div>
+    <details className="panel"><summary>{t('monthly_summary')}</summary><QueryResult query={summary}>
+      <AttendanceSummary rows={summary.data} />
+    </QueryResult></details>
+    <Link className="emp-holiday-link" to="/employee/holidays">{t('holidays')}</Link>
   </section>
 }

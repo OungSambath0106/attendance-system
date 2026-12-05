@@ -25,13 +25,16 @@ export function attendanceTime(row, language, direction, hour12 = true) {
   return formatTime(value, row?.timezone, language, hour12)
 }
 
-export function AttendanceSummary({ rows }) {
+export function AttendanceSummary({ rows, compact }) {
+  const { t } = useTranslation()
   if (!rows) return null
   const days = status => rows.reduce((count, row) => count + (row.status === status ? Number(row.days) : 0), 0)
   const total = key => rows.reduce((count, row) => count + Number(row[key] || 0), 0)
   const stats = { present: days('present') + days('incomplete'), late_arrival: total('late_days'),
     absent: days('absent'), on_leave: days('on_leave'), missing_clock_out: total('missing_clock_out_days'),
     outside_attendance_count: total('outside_attendance_count') }
+  if (compact) return <div className="emp-mini-stats">{['present', 'late_arrival', 'absent'].map(key =>
+    <div className={`panel emp-mini-${key}`} key={key}><strong>{stats[key]}</strong><span>{t(key === 'late_arrival' ? 'ref_late' : key)}</span></div>)}</div>
   return <div className="emp-stat-grid">{Object.entries(stats).map(([key, value]) => <div key={key}><strong>{value}</strong><Badge value={key} /></div>)}</div>
 }
 
@@ -50,15 +53,21 @@ export function AttendanceActivity({ rows = [] }) {
   return <div className="stack">
     {!rows.length && <EmptyState />}
     {rows.map(row => <article className="panel emp-activity" key={row.id}>
-      <div className="emp-inline"><strong>{date(row)}</strong><button className="button button-plain" type="button" onClick={() => setSelected(row)} aria-label={`${t('details')} · ${date(row)}`}><ChevronRight size={18} /></button></div>
-      <div className="emp-inline">{attendanceLabels(row).map(label => <Badge key={label} value={label} />)}</div>
-      {details(row)}
-      {row.clock_out_method === 'automatic' && <p className="muted">{t('employee_auto_clock_out')}</p>}
+      <button type="button" className="emp-activity-head" aria-label={`${t('details')} · ${date(row)}`} onClick={() => setSelected(row)}>
+        <span className="emp-date-tile">{row.attendance_date.slice(8, 10)}</span>
+        <span><strong>{date(row)}</strong><span className="emp-inline">{attendanceLabels(row).map(label => <Badge key={label} value={label} />)}</span></span>
+        <ChevronRight size={16} />
+      </button>
+      <dl className="emp-activity-times">
+        <div><dt>{t('clock_in')}</dt><dd>{attendanceTime(row, i18n.language, 'in', hour12)}</dd></div>
+        <div><dt>{t('clock_out')}</dt><dd>{attendanceTime(row, i18n.language, 'out', hour12)}</dd></div>
+      </dl>
+      {row.clock_out_method === 'automatic' && <p className="muted">{t('employee_auto_clock_out', { time: attendanceTime(row, i18n.language, 'out', hour12) })}</p>}
     </article>)}
     {selected && <Modal title={date(selected)} close={() => setSelected(null)}>
       <div className="stack"><div className="emp-inline">{attendanceLabels(selected).map(label => <Badge key={label} value={label} />)}</div>
         {details(selected)}
-        {selected.clock_out_method === 'automatic' && <p>{t('employee_auto_clock_out')}</p>}
+        {selected.clock_out_method === 'automatic' && <p>{t('employee_auto_clock_out', { time: attendanceTime(selected, i18n.language, 'out', hour12) })}</p>}
         <p>{t('late_arrival')} · {duration(selected.late_minutes)}</p>
       </div>
     </Modal>}
