@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { Download, Eye, Printer } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useOutletContext, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { api, errorText, read } from '../../api/axios'
 import ActionIcon from '../../components/common/ActionIcon'
@@ -38,6 +38,8 @@ function AttendanceDetails({ row }) {
     position_id: employee?.position?.name, branch_id: row.branch?.name,
     attendance_date: dateOnly(row.attendance_date, branding?.date_format),
     clock_in: dateTime(row.clock_in_at, row, i18n.language, branding),
+    clock_in_method: row.clock_in_method && t(row.clock_in_method),
+    outside_attendance_count: row.outside_attendance_count,
     scheduled_clock_out: dateTime(row.scheduled_end_at, row, i18n.language, branding),
     clock_out: dateTime(row.clock_out_at, row, i18n.language, branding, row.clock_out_method === 'automatic'),
     ...(row.is_auto_clock_out && { automatic_clock_out: dateTime(row.auto_clock_out_at, row, i18n.language, branding, true) }),
@@ -71,7 +73,7 @@ export function AttendanceTable({ rows, admin, monthly, inspect, showStatus = tr
   const showTime = (value, timezone) => formatTime(value, timezone, i18n.language, branding?.time_format !== '24h')
   const employee = [{ key: 'employee', label: t('employee'), render: row => row.employee?.user?.name }, { key: 'employee_code', label: t('employee_code'), render: row => row.employee?.employee_code },
     { key: 'department', label: t('department_id'), render: row => row.employee?.department?.name }]
-  const columns = monthly ? [...employee, { key: 'position', label: t('position_id'), render: row => row.employee?.position?.name }, ...['scheduled_days', 'present_days', 'absent_days', 'leave_days', 'late_days', 'late_minutes', 'early_leave_minutes', 'working_minutes', 'provisional_working_minutes', 'overtime_minutes', 'missing_clock_out_days', 'historical_missing_clock_out_days'].map(key => ({
+  const columns = monthly ? [...employee, { key: 'position', label: t('position_id'), render: row => row.employee?.position?.name }, ...['scheduled_days', 'present_days', 'absent_days', 'leave_days', 'late_days', 'late_minutes', 'early_leave_minutes', 'working_minutes', 'provisional_working_minutes', 'overtime_minutes', 'missing_clock_out_days', 'historical_missing_clock_out_days', 'outside_attendance_count'].map(key => ({
     key, label: t(key), render: row => {
       if (['late_minutes', 'early_leave_minutes'].includes(key)) return duration(row[key], { alwaysShowHours: true })
       return ['working_minutes', 'provisional_working_minutes', 'overtime_minutes'].includes(key) ? duration(row[key]) : row[key]
@@ -81,6 +83,7 @@ export function AttendanceTable({ rows, admin, monthly, inspect, showStatus = tr
     { key: 'attendance_date', label: t('date'), render: row => dateOnly(row.attendance_date, branding?.date_format) },
     { key: 'shift', label: t('schedule'), render: row => row.scheduled_start_at ? `${showTime(row.scheduled_start_at, row.timezone)} – ${showTime(row.scheduled_end_at, row.timezone)}` : '—' },
     { key: 'clock_in_at', label: t('clock_in'), render: row => showTime(row.clock_in_at, row.timezone) },
+    { key: 'clock_in_method', label: t('clock_in_method'), render: row => row.clock_in_method ? t(row.clock_in_method) : '—' },
     { key: 'clock_out_at', label: t('clock_out'), render: row => {
       const time = dateTime(row.clock_out_at, row, i18n.language, branding, row.clock_out_method === 'automatic')
       return !admin && provisional(row) ? t('employee_auto_clock_out', { time }) : time
@@ -93,6 +96,7 @@ export function AttendanceTable({ rows, admin, monthly, inspect, showStatus = tr
     { key: 'early_leave_minutes', label: t('early'), render: row => provisional(row) ? t('unverified') : duration(row.early_leave_minutes, { showZeroHours: true }) },
     { key: 'overtime_minutes', label: t('overtime_minutes'), render: row => duration(row.overtime_minutes) },
     { key: 'status', label: t('status'), render: row => <Badge value={statusOf(row)} /> },
+    { key: 'outside_attendance_count', label: t('outside_attendance_count'), render: row => row.outside_attendance_count ?? 0 },
     ...(rows?.some(row => row.network_verified !== undefined) ? [{ key: 'network_verified', label: t('networks'), render: row => row.network_verified ? t('verified') : '—' }] : []),
     ...(inspect ? [{ key: 'inspect', label: t('actions'), render: row => <ActionIcon icon={Eye} label={t('details')} onClick={() => inspect(row.id)} /> }] : []),
   ]
@@ -163,6 +167,7 @@ export default function AttendanceList({ admin = false, reporting = false }) {
   }
 
   return <section className="stack"><div className="page-heading"><h1>{t(reporting ? 'reports' : admin ? 'attendance' : 'history')}</h1>
+    {!admin && can(user, 'outside_attendance.view_own') && <Link to="/employee/outside-attendances">{t('outside_attendance')}</Link>}
     {reporting && can(user, 'reports.export') && <div className="report-export-actions">
       <Button variant="plain" onClick={exportPdf} disabled={!path || query.loading || !!query.error || printing}>
         <Printer size={18} />{t(printing ? 'loading' : 'export_pdf')}
@@ -181,6 +186,9 @@ export default function AttendanceList({ admin = false, reporting = false }) {
       })}
       <Field label={t('clock_out_filter')}><select value={filters.clock_out_filter || ''} onChange={event => filter('clock_out_filter', event.target.value)}>
         <option value="">{t('all_attendance')}</option>{clockOutFilters.map(value => <option key={value} value={value}>{t(clockOutLabels[value] || value)}</option>)}
+      </select></Field>
+      <Field label={t('clock_in_method')}><select value={filters.clock_in_method || ''} onChange={event => filter('clock_in_method', event.target.value)}>
+        <option value="">{t('all_clock_in_methods')}</option>{['office', 'outside'].map(value => <option key={value} value={value}>{t(value)}</option>)}
       </select></Field>
       {admin && ['late', 'early'].map(key => <Field key={key} label={t(key)} type="checkbox" onChange={event => filter(key, event.target.checked ? 1 : undefined)} />)}
     </div>

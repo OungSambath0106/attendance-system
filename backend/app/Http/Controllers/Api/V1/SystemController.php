@@ -45,7 +45,9 @@ class SystemController
         return $request->user()->notifications()->where(fn ($query) => $query->whereNull('data->event')
             ->orWhereNotIn('data->event', ['correction_submitted', 'correction_approved', 'correction_rejected']))
             ->when(!$request->user()->can('attendances.view'),
-            fn ($query) => $query->where(fn ($events) => $events->whereNull('data->event')->orWhere('data->event', '!=', 'missed_clock_out')));
+            fn ($query) => $query->where(fn ($events) => $events->whereNull('data->event')->orWhere('data->event', '!=', 'missed_clock_out')))
+            ->when(!$request->user()->can('outside_attendance.view_all') || !$request->user()->can('attendances.view'),
+                fn ($query) => $query->where(fn ($events) => $events->whereNull('data->event')->orWhere('data->event', '!=', 'outside_attendance')));
     }
 
     public function branding()

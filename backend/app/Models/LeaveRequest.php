@@ -30,4 +30,18 @@ class LeaveRequest extends Model
     {
         return $this->belongsTo(User::class, 'reviewed_by');
     }
+
+    public function dateCancellations()
+    {
+        return $this->hasMany(LeaveDateCancellation::class);
+    }
+
+    public function portionOn(string $date): string
+    {
+        return match ($date) {
+            $this->start_date => $this->start_portion,
+            $this->end_date => $this->end_portion,
+            default => 'full_day',
+        };
+    }
 }

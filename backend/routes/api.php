@@ -1,6 +1,7 @@
 <?php
 use App\Http\Controllers\Api\V1\{AllowedNetworkController, AttendanceController, AuthController, BrandingController, DashboardController, EmployeeController, OfficeScheduleController, OptionsController, OrganizationController, ReportController, RequestWorkflowController, SystemController};
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\V1\{OutsideAttendanceController, OutsidePurposeController};
 
 Route::prefix('v1')->group(function () {
     Route::get('branding', [SystemController::class, 'branding']);
@@ -30,6 +31,13 @@ Route::prefix('v1')->group(function () {
         });
 
         Route::get('employees/{id}/avatar', [EmployeeController::class, 'avatar'])->whereNumber('id');
+        Route::get('outside-purposes', [OutsidePurposeController::class, 'active'])->middleware('can:outside_attendance.submit');
+        Route::post('outside-attendances', [OutsideAttendanceController::class, 'store'])->middleware(['can:outside_attendance.submit', 'throttle:15,1']);
+        Route::prefix('outside-attendances')->middleware('can:outside_attendance.view_own')->group(function () {
+            Route::get('/', [OutsideAttendanceController::class, 'index']);
+            Route::get('{outside}', [OutsideAttendanceController::class, 'show'])->whereNumber('outside');
+            Route::get('{outside}/photo', [OutsideAttendanceController::class, 'photo'])->whereNumber('outside');
+        });
         Route::get('notifications', [SystemController::class, 'notifications']);
         Route::patch('notifications/read-all', [SystemController::class, 'read']);
         Route::patch('notifications/{id}/read', [SystemController::class, 'read'])->whereUuid('id');
@@ -44,12 +52,29 @@ Route::prefix('v1')->group(function () {
         });
         Route::prefix('admin/leave-requests')->middleware('can:leave.review')->group(function () {
             Route::get('/', [RequestWorkflowController::class, 'index'])->defaults('admin', true);
+            Route::get('{id}/cancellation-dates', [RequestWorkflowController::class, 'cancellationDates'])->whereNumber('id');
+            Route::post('{id}/cancel-approved-date', [RequestWorkflowController::class, 'cancelApprovedDate'])->whereNumber('id');
             foreach (['approve' => 'approved', 'reject' => 'rejected'] as $action => $status) {
                 Route::post('{id}/'.$action, [RequestWorkflowController::class, 'transition'])->whereNumber('id')->defaults('transition', $status);
             }
         });
 
         Route::prefix('admin')->group(function () {
+            Route::prefix('outside-attendances')->middleware(['can:outside_attendance.view_all', 'can:attendances.view'])->group(function () {
+                Route::get('/', [OutsideAttendanceController::class, 'index'])->defaults('admin', true);
+                Route::get('summary', [OutsideAttendanceController::class, 'summary']);
+                Route::get('purposes', [OutsidePurposeController::class, 'options']);
+                Route::get('export/excel', [OutsideAttendanceController::class, 'export'])->defaults('admin', true)->middleware('can:outside_attendance.export');
+                Route::get('{outside}', [OutsideAttendanceController::class, 'show'])->whereNumber('outside')->defaults('admin', true);
+                Route::get('{outside}/photo', [OutsideAttendanceController::class, 'photo'])->whereNumber('outside')->defaults('admin', true);
+            });
+            Route::prefix('outside-purposes')->group(function () {
+                Route::get('/', [OutsidePurposeController::class, 'index'])->middleware('can:outside_purposes.view');
+                Route::get('{purpose}', [OutsidePurposeController::class, 'show'])->whereNumber('purpose')->middleware('can:outside_purposes.view');
+                Route::post('/', [OutsidePurposeController::class, 'save'])->middleware('can:outside_purposes.create');
+                Route::put('{purpose}', [OutsidePurposeController::class, 'save'])->whereNumber('purpose')->middleware('can:outside_purposes.update');
+                Route::patch('{purpose}/status', [OutsidePurposeController::class, 'status'])->whereNumber('purpose')->middleware('can:outside_purposes.change_status');
+            });
             Route::get('options/{resource}', OptionsController::class);
             Route::get('dashboard', DashboardController::class)->middleware('can:dashboard.view');
             Route::get('attendances', [ReportController::class, 'index'])->middleware('can:attendances.view');

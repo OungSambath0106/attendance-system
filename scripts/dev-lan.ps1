@@ -2,7 +2,9 @@ param(
     [ValidateSet('start', 'stop', 'inspect')][string]$Action = 'start',
     [string]$LanAddress,
     [ValidateRange(1,65535)][int]$FrontendPort = 5173,
-    [ValidateRange(1,65535)][int]$BackendPort = 8000
+    [ValidateRange(1,65535)][int]$BackendPort = 8000,
+    [string]$HttpsCert,
+    [string]$HttpsKey
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -109,8 +111,16 @@ if (Test-Path -LiteralPath (Join-Path $backend 'bootstrap/cache/config.php')) {
 }
 
 $env:APP_ENV = 'local'
-$env:APP_URL = "http://$($lan.Address):${FrontendPort}"
+if ([bool]$HttpsCert -ne [bool]$HttpsKey) { throw 'Provide both -HttpsCert and -HttpsKey to enable HTTPS.' }
+$frontendScheme = 'http'
 $env:SESSION_SECURE_COOKIE = 'false'
+if ($HttpsCert) {
+    $env:ATTENDANCE_DEV_HTTPS_CERT = (Resolve-Path -LiteralPath $HttpsCert).Path
+    $env:ATTENDANCE_DEV_HTTPS_KEY = (Resolve-Path -LiteralPath $HttpsKey).Path
+    $frontendScheme = 'https'
+    $env:SESSION_SECURE_COOKIE = 'true'
+}
+$env:APP_URL = "${frontendScheme}://$($lan.Address):${FrontendPort}"
 $env:SESSION_SAME_SITE = 'lax'
 $env:SESSION_DOMAIN = 'null'
 $env:SANCTUM_STATEFUL_DOMAINS = "localhost:${FrontendPort},127.0.0.1:${FrontendPort},$($lan.Address):${FrontendPort}"
@@ -149,7 +159,7 @@ try {
             if (!(Get-OwnedProcess $entry)) { throw "$($entry.name) failed to start. Check its terminal and Laravel logs." }
         }
         try {
-            $result = Invoke-WebRequest -Uri "http://127.0.0.1:${FrontendPort}/up" -UseBasicParsing -TimeoutSec 2
+            $result = Invoke-WebRequest -Uri "${frontendScheme}://127.0.0.1:${FrontendPort}/up" -UseBasicParsing -TimeoutSec 2
             if ($result.StatusCode -eq 200) { $ready = $true; break }
         } catch {}
         Start-Sleep -Milliseconds 500
@@ -160,7 +170,7 @@ try {
     throw
 }
 
-Write-Host "Frontend on this computer: http://localhost:${FrontendPort}"
+Write-Host "Frontend on this computer: ${frontendScheme}://localhost:${FrontendPort}"
 Write-Host "Frontend on the LAN: $env:APP_URL"
 Write-Host "Backend: http://$($lan.Address):${BackendPort}"
 Write-Host 'Scheduler: running automatic clock-out at midnight and checking overdue records every minute.'

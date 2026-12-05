@@ -54,3 +54,31 @@ Admin reports support start_date, end_date, month (1–12), year, employee_id, d
 Clock requests accept `{"request_id":"550e8400-e29b-41d4-a716-446655440000"}`. A retry with the same UUID, employee and action returns the daily record. The API resolves the employee, source address and event time. Replay by another account or for a different action returns a conflict without employee data.
 
 Successful requests return 200 or 201. Errors include 401 for missing sessions, 403 for forbidden actions, 404 for unavailable records, 409 for attendance conflicts or invalid transitions, 419 for expired CSRF sessions, 422 for field validation, 429 for throttling, and 500 for unexpected errors. Clock-in returns `NETWORK_NOT_ALLOWED` with 403 for a denied network or `NO_AUTHORIZED_NETWORKS` when the branch has no active entries. Validation errors have an `errors` object keyed by field.
+## Cancel an approved leave date
+
+`GET /api/v1/admin/leave-requests/{id}/cancellation-dates` requires `leave.review` and returns scheduled leave dates, their portions, and whether each date can be cancelled. Past and previously cancelled dates are displayed as unavailable.
+
+`POST /api/v1/admin/leave-requests/{id}/cancel-approved-date` requires `leave.review` and accepts a list of distinct `leave_dates` (YYYY-MM-DD) and a required `reason`. The existing single-date `leave_date` input is also supported. The selected dates must be today or future working dates within another employee’s approved request. The selection is applied in one transaction. Only the selected days or half-days are deducted. A request with no remaining leave is marked Cancelled. Leave details include `date_cancellations` with the reason and reviewer. The employee receives one in-app notification for the cancellation.
+
+## Outside Attendance
+
+All routes use the `/api/v1` prefix, Sanctum session cookies and CSRF protection on writes. JSON responses use `{ "success": true, "data": ... }`. Lists are paginated. Photos and Excel exports return file responses.
+
+| Method | Path | Permission and behavior |
+| --- | --- | --- |
+| GET | `/outside-purposes` | `outside_attendance.submit`. Returns active bilingual purposes plus top-level `limits` for photo and GPS settings. |
+| POST | `/outside-attendances` | `outside_attendance.submit`. Multipart outside clock-in for employees who have yet to clock in, limited to 15 requests per minute. Returns 201 for a submission, 200 for a replay, and 409 if attendance already exists. |
+| GET | `/outside-attendances` | `outside_attendance.view_own`. Lists only the active employee’s submissions. |
+| GET | `/outside-attendances/{id}`, `/outside-attendances/{id}/photo` | `outside_attendance.view_own` and matching employee ownership. |
+| GET | `/admin/outside-attendances`, `/admin/outside-attendances/{id}`, `/admin/outside-attendances/{id}/photo` | `outside_attendance.view_all` and `attendances.view`. Details and photos also use the attendance record policy. |
+| GET | `/admin/outside-attendances/summary` | Same admin permissions. Phnom Penh calendar-day totals by submission time, with unique employees clocked in outside and a separate visit count. |
+| GET | `/admin/outside-attendances/purposes` | Same admin permissions. Includes inactive historical purpose options for filters. |
+| GET | `/admin/outside-attendances/export/excel` | Admin view permissions plus `outside_attendance.export`. Contains coordinates and remarks, with no embedded photo. |
+| GET | `/admin/outside-purposes`, `/admin/outside-purposes/{id}` | `outside_purposes.view`. Supports list search. |
+| POST | `/admin/outside-purposes` | `outside_purposes.create`. |
+| PUT | `/admin/outside-purposes/{id}` | `outside_purposes.update`. |
+| PATCH | `/admin/outside-purposes/{id}/status` | `outside_purposes.change_status`. Send `is_active` as a boolean. |
+
+The multipart fields are `outside_purpose_id`, `photo`, `latitude`, `longitude`, `accuracy_meters`, `location_captured_at` (UTC ISO 8601 with milliseconds and `Z`), `remarks` (optional except for Other), and `request_id` (UUID). The same UUID should be reused after a network retry. Laravel resolves the identity, date, submission type and attendance timestamps. Validation failures return 422. Closed attendance or a conflicting request ID returns 409. Unauthorized evidence access returns 403. Photo uploads must decode as JPEG or WebP with dimensions at most 1600 × 1600 and a size at or below the configured limit of at most 500 KB.
+
+List and export filters include `start_date`, `end_date` (attendance dates), `outside_purpose_id`, `submission_type` and `sort=newest|oldest`. Administrators also have `employee_id`, `department_id`, `branch_id` and `search` (employee code or name). Regular attendance history and reports accept `clock_in_method=office|outside` and return separate outside clock-in and outside visit counts.

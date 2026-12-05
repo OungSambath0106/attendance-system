@@ -16,13 +16,13 @@ class ReportController
         $report = $request->route('report');
         [$query, $start, $end] = $reports->query($request, $report, $request->route('id') ? (int) $request->route('id') : null);
         $data = $report === 'monthly' ? $reports->monthly($query)->paginate(20)
-            : $query->with(ReportService::RELATIONS)->latest('attendance_date')->latest('id')->paginate(20);
+            : ReportService::withOutsideCounts($query)->with(ReportService::RELATIONS)->latest('attendance_date')->latest('id')->paginate(20);
         return ['success' => true, 'data' => $data, 'period' => [$start, $end]];
     }
 
     public function show(Request $request, int $id)
     {
-        $record = Attendance::with(ReportService::RELATIONS)->findOrFail($id);
+        $record = ReportService::withOutsideCounts(Attendance::with(ReportService::RELATIONS))->findOrFail($id);
         Gate::authorize('view', $record);
         if ($request->user()->can('audit.view')) {
             $record->load('attendanceLogs');
@@ -35,7 +35,7 @@ class ReportController
         $report = $request->validate(['report' => 'nullable|in:daily,weekly,monthly,employee,department,branch,late,absence,leave,missing-clock-out'])['report'] ?? 'monthly';
         [$query, $start, $end] = $reports->query($request, $report);
         $monthly = $report === 'monthly';
-        $query = $monthly ? $reports->monthly($query) : $query->with(ReportService::RELATIONS)->orderBy('id');
+        $query = $monthly ? $reports->monthly($query) : ReportService::withOutsideCounts($query)->with(ReportService::RELATIONS)->orderBy('id');
         return Excel::download(new AttendanceExport($query, Setting::where('key', 'company_name')->value('value') ?? config('app.name'), "$start to $end", $monthly), 'attendance.xlsx');
     }
 }

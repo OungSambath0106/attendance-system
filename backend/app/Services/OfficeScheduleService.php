@@ -82,7 +82,7 @@ class OfficeScheduleService
             return $schedule;
         }
 
-        $portion = $date === $leave->start_date ? $leave->start_portion : ($date === $leave->end_date ? $leave->end_portion : 'full_day');
+        $portion = $leave->portionOn($date);
         if ($portion === 'full_day') {
             return null;
         }
@@ -103,10 +103,13 @@ class OfficeScheduleService
     public function approvedLeave(Employee $employee, string $date): ?\App\Models\LeaveRequest
     {
         if ($employee->relationLoaded('leaveRequests')) {
-            return $employee->leaveRequests->first(fn ($row) => $row->status === 'approved' && $row->start_date <= $date && $row->end_date >= $date);
+            $employee->leaveRequests->loadMissing('dateCancellations');
+            return $employee->leaveRequests->first(fn ($row) => $row->status === 'approved' && $row->start_date <= $date
+                && $row->end_date >= $date && !$row->dateCancellations->contains('leave_date', $date));
         }
         return $employee->leaveRequests()->where('status', 'approved')
-            ->where('start_date', '<=', $date)->where('end_date', '>=', $date)->first();
+            ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
+            ->whereDoesntHave('dateCancellations', fn ($cancelled) => $cancelled->where('leave_date', $date))->first();
     }
 
     public function current(Employee $employee, CarbonImmutable $now): ?array

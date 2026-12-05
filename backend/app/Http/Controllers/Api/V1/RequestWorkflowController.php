@@ -107,7 +107,7 @@ class RequestWorkflowController
 
     public function showLeave(Request $request, int $id)
     {
-        $leave = LeaveRequest::with(['employee.user:id,name', 'leaveType:id,name', 'reviewedBy:id,name'])->findOrFail($id);
+        $leave = LeaveRequest::with(['employee.user:id,name', 'leaveType:id,name', 'reviewedBy:id,name', 'dateCancellations.cancelledBy:id,name'])->findOrFail($id);
         abort_unless(
             $request->user()->can('leave.review')
                 || ($request->user()->can('leave.self') && $leave->employee->user_id === $request->user()->id),
@@ -119,7 +119,28 @@ class RequestWorkflowController
             'employee_name' => $leave->employee->user->name,
             'leave_type_name' => $leave->leaveType->name,
             'reviewer_name' => $leave->reviewedBy?->name,
+            'date_cancellations' => $leave->dateCancellations->sortBy('leave_date')->values()->map(fn ($row) => [
+                ...$row->only(['leave_date', 'reason', 'created_at']), 'cancelled_by' => $row->cancelledBy?->name,
+            ]),
         ]];
+    }
+
+    public function cancellationDates(Request $request, LeaveService $leave, int $id)
+    {
+        return ['success' => true, 'data' => $leave->cancellationDates(LeaveRequest::findOrFail($id), $request->user()->id)];
+    }
+
+    public function cancelApprovedDate(Request $request, LeaveService $leave, AuditLogService $audit, int $id)
+    {
+        app()->setLocale(str_starts_with($request->header('Accept-Language', ''), 'km') ? 'km' : 'en');
+        $input = $request->validate([
+            'leave_date' => 'required_without:leave_dates|prohibits:leave_dates|date_format:Y-m-d',
+            'leave_dates' => 'required_without:leave_date|array|list|min:1|max:367',
+            'leave_dates.*' => 'required|date_format:Y-m-d|distinct:strict',
+            'reason' => 'required|string|max:4000',
+        ]);
+        $record = $leave->cancelApprovedDates($request, $id, $input['leave_dates'] ?? [$input['leave_date']], $input['reason'], $audit);
+        return ['success' => true, 'data' => $record];
     }
 
     public function attachment(Request $request, int $id)

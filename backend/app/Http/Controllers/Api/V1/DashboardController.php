@@ -23,7 +23,7 @@ class DashboardController
         $employees = Employee::where('status', 'active')->with([
             'branch',
             'attendances' => fn ($query) => $query->whereBetween('attendance_date', [$first, $last]),
-            'leaveRequests' => fn ($query) => $query->where('status', 'approved')->where('start_date', '<=', $last)->where('end_date', '>=', $first),
+            'leaveRequests' => fn ($query) => $query->with('dateCancellations')->where('status', 'approved')->where('start_date', '<=', $last)->where('end_date', '>=', $first),
         ]);
         $employees->chunkById(100, function ($employees) use (&$cards, $officeSchedule, $now, $holidays) {
             foreach ($employees as $employee) {
@@ -44,6 +44,9 @@ class DashboardController
         });
         [$period, $start, $end] = $reports->query($request, 'daily');
         $cards['clocked_out'] = (clone $period)->where('clock_out_method', 'manual')->count();
+        $cards['outside_attendance_count'] = (clone $period)->where('clock_in_method', 'outside')->count();
+        $cards['outside_visit_count'] = \App\Models\OutsideAttendance::where('submission_type', 'outside_visit')
+            ->whereIn('attendance_id', (clone $period)->select('id'))->count();
         $cards['missing_clock_out'] = (clone $period)->whereRaw(Attendance::MISSING_SQL, Attendance::missingBindings())->count();
         $cards['automatic_clock_out'] = (clone $period)->where('is_auto_clock_out', true)->count();
         $cards['historical_missing_clock_out_days'] = (clone $period)->whereRaw(Attendance::HISTORICAL_MISSING_SQL, Attendance::missingBindings())->count();

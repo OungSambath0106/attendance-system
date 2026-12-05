@@ -16,6 +16,7 @@ export const definitions = {
   positions: { fields: [text('name'), reference('department_id', 'departments'), note('description'), check('is_active')] },
   branches: { fields: [text('name'), text('code'), text('address'), text('timezone', { default: 'Asia/Phnom_Penh' }), check('is_active')] },
   'allowed-networks': { title: 'networks', fields: [text('name'), reference('branch_id', 'branches'), text('ip_address'), note('description')] },
+  'outside-purposes': { title: 'outside_purposes', fields: [text('name'), text('name_kh', { optional: true }), note('description')] },
   'leave-types': { title: 'leave_types', fields: [text('name'), text('default_days_per_year', { type: 'number', min: 0, step: '0.5', optional: true }), check('is_paid'), check('is_active'), note('description')] },
   holidays: { fields: [text('name'), reference('branch_id', 'branches', true), text('holiday_date', { type: 'date' }), select('type', ['public', 'company', 'special']), note('description')] },
   roles: { fields: [text('name')] },

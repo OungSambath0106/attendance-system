@@ -49,4 +49,14 @@ class Attendance extends Model
         return $this->hasMany(AttendanceLog::class, 'attendance_id');
     }
 
+    public function outsideAttendances()
+    {
+        return $this->hasMany(OutsideAttendance::class);
+    }
+
+    public function outsideClockIn()
+    {
+        return $this->hasOne(OutsideAttendance::class)->where('submission_type', OutsideAttendance::CLOCK_IN);
+    }
+
 }

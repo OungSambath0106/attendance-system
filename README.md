@@ -2,7 +2,7 @@
 
 Cambodia Angkor Real Estate employee attendance for a single company with multiple branches. The Laravel JSON API owns schedules, permissions and attendance timestamps. The React JSX portal serves employees and administrators.
 
-**Clock-in requires an active authorized network for the employee’s branch. Clock-out accepts any internet connection.** The installation starts with the supplied public IP `45.119.135.61` after administrator setup. Verify that address before deployment.
+**Office clock-in requires an active authorized network for the employee’s branch. Clock-out accepts any internet connection.** The installation starts with the supplied public IP `45.119.135.61` after administrator setup. Verify that address before deployment.
 
 | Directory | Purpose |
 | --- | --- |
@@ -150,3 +150,10 @@ npm run test:browser
 Build before running the browser suite. Playwright serves the production build on port 5175. With the last environment variable unset, the browser suite uses the
 Playwright-managed Chromium, Firefox, and WebKit projects. Install those
 engines with npx playwright install when the browser CDN is reachable.
+## Outside Attendance
+
+Eligible employees can select **Go Outside** to start the daily attendance record with a work purpose, photo and location. Employees who already clocked in at the office can leave for outside work and clock out remotely when they finish. Historical outside visits remain visible in history and reports. Office clock-in still requires a branch-authorized network. Both clock-in methods use the same remote clock-out and automatic midnight close process.
+
+The browser previews a JPEG or WebP upload of up to 500 KB and 1600 pixels per side. Authorized HR and Super Admin users receive a **Go Outside** notification linking to the exact submission. Employees can review their own outside history. The admin portal includes filters, summary counts, protected evidence and a separate Excel export. Super Admins can maintain English and Khmer work purposes.
+
+See the [API](docs/api.md#outside-attendance), [database changes](docs/database.md#outside-attendance), [mobile HTTPS setup](docs/installation.md#test-outside-attendance-on-a-phone) and [cPanel deployment requirements](docs/deployment.md#outside-attendance-on-cpanel).

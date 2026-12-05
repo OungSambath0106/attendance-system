@@ -384,3 +384,12 @@ shift_days and employee_shifts tables. Existing attendance rows retain their
 recorded schedule times and calculations. Their former shift reference is
 stored as legacy_shift_id. The shift table definitions earlier in this
 document describe the pre-consolidation schema.
+## Outside Attendance
+
+- `outside_purposes` stores bilingual labels, descriptions and activation state. A `requires_remarks` flag identifies Other. Purpose records are retained when deactivated.
+- `outside_attendances` links each submission to its attendance, employee and purpose through restrictive foreign keys. It stores the original attendance date, server submission time in UTC, submission type, private photo path, submitted GPS coordinate pair and accuracy, GPS capture time, optional remarks, audit IP and a unique request UUID. New submissions are outside clock-ins. Previously recorded outside visits are retained. The existing employee/date uniqueness and employee row lock serialize office and outside attendance.
+- `attendances.clock_in_method` is nullable for records without reliable evidence. Verified historical office clock-ins are backfilled using existing network-verified clock-in logs. New office clock-ins use `office` and new outside clock-ins use `outside`.
+- `attendance_logs.outside_attendance_id` links new immutable events. Outside clock-ins keep `event_type=clock_in`, use `source=outside` and leave network verification and allowed network empty. Existing clock-out columns and historical events are preserved.
+- Database notifications and the attendance submission commit together. A repeated request returns the existing submission without sending another notification. Recipients are active Super Admins and HR Admins with permission to view the underlying attendance and outside evidence. The current attendance policy grants global viewing to users with `attendances.view`; the branch filter controls the report view.
+
+The migration is additive and seeds the existing roles and default purposes. Run `php artisan migrate` against an existing installation. Use separate databases and filesystems for automated tests. Keep photo backups and database backups synchronized. A retention policy should cover photo evidence, coordinates, exports and backups, with access limited to authorized personnel. If evidence is removed under that policy, preserve attendance and audit history. No automatic evidence cleanup is scheduled.

@@ -8,7 +8,7 @@ const sizes = [320, 360, 375, 390, 430, 768, 1024, 1280, 1440, 1920]
 const schedule = { scheduled_start_at: '2026-12-02T01:00:00Z', scheduled_end_at: '2026-12-02T10:00:00Z' }
 const clocked = { clock_in_at: '2026-12-02T01:00:00Z', working_minutes: 0, late_minutes: 0, status: 'present' }
 
-async function installApi(page, { authenticated = true, open = false, networkError = false } = {}) {
+async function installApi(page, { authenticated = true, open = false, networkError = false, outside = false } = {}) {
   let session = authenticated
   let attendance = open ? clocked : null
   let authorized = false
@@ -25,11 +25,12 @@ async function installApi(page, { authenticated = true, open = false, networkErr
       return ok(employee)
     }
     if (!session) return route.fulfill({ status: 401, json: { message: 'Unauthenticated' } })
-    if (url === '/auth/me') return ok(employee)
+    if (url === '/auth/me') return ok(outside ? { ...employee, permissions: [...employee.permissions, 'outside_attendance.submit', 'outside_attendance.view_own'] } : employee)
     if (url === '/my-profile') return ok({ id: 1, employee_code: 'E-1', user: employee, department: { name: 'IT' }, position: { name: 'Associate' } })
     if (url === '/attendance/today') return ok({
       server_time: '2026-12-02T03:00:00Z', attendance_date: '2026-12-02', timezone: 'Asia/Phnom_Penh',
       schedule, attendance, can_clock_in: !attendance, can_clock_out: Boolean(attendance?.clock_in_at && !attendance.clock_out_at),
+      can_go_outside: outside && !attendance, outside_purpose: attendance?.clock_in_method === 'outside' ? { name: 'Property Inspection' } : null,
     })
     if (url === '/attendance/network-status') {
       if (networkError) return route.fulfill({ status: 503, json: { message: 'Network check unavailable' } })
@@ -37,6 +38,16 @@ async function installApi(page, { authenticated = true, open = false, networkErr
     }
     if (url === '/attendance/summary') return ok([])
     if (url === '/attendance/history') return ok(pageData)
+    if (url === '/outside-purposes' && outside) return ok([{ id: 1, name: 'Property Inspection', name_kh: 'ចុះត្រួតពិនិត្យអចលនទ្រព្យ' }], {
+      limits: { max_photo_kb: 500, max_accuracy_meters: 100, max_location_age_seconds: 60, location_timeout_seconds: 20 },
+    })
+    if (url === '/outside-attendances' && request.method() === 'POST' && outside) {
+      expect(request.headers()['content-type']).toMatch(/^multipart\/form-data/)
+      expect(request.postData()).toContain('filename="evidence.jpg"')
+      expect(request.postData()).toContain('104.9282')
+      attendance = { ...clocked, clock_in_method: 'outside' }
+      return ok({ id: 1, submission_type: 'outside_clock_in' })
+    }
     if (url === '/attendance/clock-in' || url === '/attendance/clock-out') {
       expect(Object.keys(request.postDataJSON())).toEqual(['request_id'])
       expect(request.postDataJSON().request_id).toMatch(/^[a-f0-9-]{36}$/i)
@@ -47,6 +58,165 @@ async function installApi(page, { authenticated = true, open = false, networkErr
   })
   return { authorize() { authorized = true } }
 }
+
+test('compresses outside evidence on a phone and submits simulated GPS without company Wi-Fi', async ({ page, context }) => {
+  await installApi(page, { outside: true })
+  await page.setViewportSize({ width: 320, height: 740 })
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({ latitude: 11.5564, longitude: 104.9282, accuracy: 16 })
+  await page.goto('/employee')
+  await expect(page.getByRole('button', { name: 'Clock In', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Go Outside', exact: true }).click()
+  const form = page.getByRole('dialog', { name: 'Go Outside' })
+  await form.getByLabel('Outside Work Purpose').selectOption('1')
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 2200; canvas.height = 1650
+    const ctx = canvas.getContext('2d')
+    const pixels = ctx.createImageData(canvas.width, canvas.height)
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      pixels.data[i] = Math.random() * 255
+      pixels.data[i + 1] = Math.random() * 255
+      pixels.data[i + 2] = Math.random() * 255
+      pixels.data[i + 3] = 255
+    }
+    ctx.putImageData(pixels, 0, 0)
+    return canvas.toDataURL('image/png').split(',')[1]
+  })
+  await form.getByLabel('Take Photo').setInputFiles({ name: 'evidence.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await expect(form.getByText(/Original .* KB.*Upload .* KB/)).toBeVisible()
+  const dimensions = await form.getByAltText('Compressed photo preview').evaluate(async image => {
+    await image.decode()
+    const response = await fetch(image.src)
+    return { width: image.naturalWidth, height: image.naturalHeight, size: (await response.blob()).size }
+  })
+  expect(dimensions.width).toBeLessThanOrEqual(1600)
+  expect(dimensions.size).toBeLessThanOrEqual(500 * 1024)
+  expect(dimensions.width / dimensions.height).toBeCloseTo(4 / 3, 2)
+  await expect(form.getByText('104.9282000')).toBeVisible()
+  await expect.poll(() => form.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(320)
+  await form.getByRole('button', { name: 'Submit Outside Attendance' }).click()
+  await expect(page.getByText('Outside attendance submitted successfully.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Clock Out', exact: true })).toBeEnabled()
+  await expect(page.getByText('Property Inspection')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Go Outside', exact: true })).toHaveCount(0)
+})
+
+test('HR cancels multiple dates on an approved leave request', async ({ page }) => {
+  await installApi(page)
+  const request = {
+    id: 42, start_date: '2026-12-02', end_date: '2026-12-04', start_portion: 'full_day', end_portion: 'full_day',
+    reason: 'Family leave', total_days: '3.00', status: 'approved', employee: { user: { name: employee.name } },
+    leave_type: { name: 'Annual Leave' },
+  }
+  const ok = (route, data) => route.fulfill({ json: { success: true, data } })
+  await page.route('**/api/v1/auth/me', route => ok(route, { ...employee, roles: ['hr_admin'], permissions: ['leave.review'] }))
+  await page.route('**/api/v1/admin/leave-requests?*', route => ok(route, { ...pageData, data: [request] }))
+  await page.route('**/api/v1/admin/leave-requests/42/cancellation-dates', route => ok(route, [
+    { leave_date: '2026-12-02', portion: 'morning', can_cancel: false, cancelled: true },
+    { leave_date: '2026-12-03', portion: 'full_day', can_cancel: true, cancelled: false },
+    { leave_date: '2026-12-04', portion: 'afternoon', can_cancel: true, cancelled: false },
+  ]))
+  await page.route('**/api/v1/admin/leave-requests/42/cancel-approved-date', route => {
+    expect(route.request().postDataJSON()).toEqual({ leave_dates: ['2026-12-03', '2026-12-04'], reason: 'Employee returned to work' })
+    request.total_days = '0.00'
+    return ok(route, request)
+  })
+  await page.goto('/admin/leave-requests')
+  await page.getByRole('button', { name: 'Cancel Approved Leave' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Cancel Approved Leave' })
+  await expect(dialog.getByRole('checkbox', { name: /02\/12\/2026.*Cancelled/ })).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: /03\/12\/2026.*Full Day/i }).check()
+  await dialog.getByRole('checkbox', { name: /04\/12\/2026.*Afternoon/i }).check()
+  await dialog.getByLabel('Cancellation Reason').fill('Employee returned to work')
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByText('Approved leave dates cancelled')).toBeVisible()
+  await expect(page.getByRole('cell', { name: '0.00', exact: true })).toBeVisible()
+})
+
+test('displays Khmer labels, rejected GPS, and an unsupported HEIC message', async ({ page }) => {
+  await installApi(page, { outside: true })
+  await page.addInitScript(() => {
+    localStorage.setItem('language', 'km')
+    navigator.geolocation.getCurrentPosition = (_, failure) => failure({ code: 1 })
+  })
+  await page.goto('/employee')
+  await page.getByRole('button', { name: 'ចេញបំពេញការងារខាងក្រៅ', exact: true }).click()
+  const form = page.getByRole('dialog', { name: 'ចេញបំពេញការងារខាងក្រៅ' })
+  await form.getByLabel('ថតរូប', { exact: true }).setInputFiles({ name: 'photo.HEIC', mimeType: 'image/heic', buffer: Buffer.from('test') })
+  await expect(form.getByRole('alert').filter({ hasText: 'Most Compatible' })).toBeVisible()
+  await expect(form.getByRole('alert').filter({ hasText: 'សិទ្ធិទីតាំងត្រូវបានបដិសេធ' })).toBeVisible()
+  await expect(form.getByRole('button', { name: 'កំណត់ទីតាំងម្តងទៀត' })).toBeVisible()
+})
+
+test('handles camera denial and preserves orientation for a rotated JPEG', async ({ page, context }) => {
+  await installApi(page, { outside: true })
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({ latitude: 11.5564, longitude: 104.9282, accuracy: 16 })
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError') }
+  })
+  await page.goto('/employee')
+  await page.getByRole('button', { name: 'Go Outside', exact: true }).click()
+  const form = page.getByRole('dialog', { name: 'Go Outside' })
+  await form.getByRole('button', { name: 'Open Camera' }).click()
+  await expect(form.getByRole('alert')).toContainText('Check camera permissions')
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 120; canvas.height = 80
+    return canvas.toDataURL('image/jpeg').split(',')[1]
+  })
+  const jpeg = Buffer.from(data, 'base64')
+  const orientation = Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000600000000000000', 'hex')
+  const rotated = Buffer.concat([jpeg.subarray(0, 2), orientation, jpeg.subarray(2)])
+  await form.getByLabel('Take Photo', { exact: true }).setInputFiles({ name: 'rotated.jpg', mimeType: 'image/jpeg', buffer: rotated })
+  const preview = form.getByAltText('Compressed photo preview')
+  await expect(preview).toBeVisible()
+  const size = await preview.evaluate(async image => {
+    await image.decode()
+    return [image.naturalWidth, image.naturalHeight]
+  })
+  expect(size).toEqual([80, 120])
+  await form.getByRole('button', { name: 'Remove Photo' }).click()
+  await expect(preview).toHaveCount(0)
+  await form.getByLabel('Take Photo', { exact: true }).setInputFiles({ name: 'small.jpg', mimeType: 'image/jpeg', buffer: jpeg })
+  await expect(preview).toBeVisible()
+  const unchanged = await preview.evaluate(async image => (await (await fetch(image.src)).blob()).size)
+  expect(unchanged).toBe(jpeg.length)
+})
+
+test('marks Go Outside notification read and opens its protected evidence and recorded map location', async ({ page }) => {
+  await installApi(page)
+  const row = { id: 42, attendance_date: '2026-12-01', submitted_at: '2026-12-02T00:15:00Z',
+    latitude: '11.5564000', longitude: '104.9282000', accuracy_meters: '16.00', remarks: 'Inspected the site',
+    submission_type: 'outside_visit', purpose: { name: 'Property Inspection' },
+    employee: { id: 1, employee_code: 'E-1', name: 'Test Employee', department: 'Valuation', position: 'Officer', branch: 'Main' } }
+  let marked = false
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { success: true, data: {
+    ...employee, roles: ['hr_admin'], permissions: ['attendances.view', 'outside_attendance.view_all'],
+  } } }))
+  await page.route('**/api/v1/notifications**', route => {
+    if (route.request().method() === 'PATCH') {
+      marked = true
+      return route.fulfill({ json: { success: true } })
+    }
+    return route.fulfill({ json: { success: true, data: { ...pageData, data: [{
+      id: 'notice-id', created_at: row.submitted_at, read_at: marked ? row.submitted_at : null,
+      data: { event: 'outside_attendance', outside_attendance_id: row.id, employee_name: row.employee.name,
+        submitted_at: row.submitted_at, outside_purpose: row.purpose.name },
+    }] }, unread: marked ? 0 : 1 } })
+  })
+  await page.route('**/api/v1/admin/outside-attendances/42', route => route.fulfill({ json: { success: true, data: row } }))
+  await page.route('**/api/v1/admin/outside-attendances/42/photo', route => route.fulfill({ path: 'public/icon-192.png' }))
+  await page.goto('/admin/notifications')
+  await page.getByRole('button', { name: /Go Outside.*Test Employee/ }).click()
+  await expect(page).toHaveURL(/outside-attendances\/42$/)
+  expect(marked).toBe(true)
+  await expect(page.getByText('Inspected the site')).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Photo Evidence' })).toHaveAttribute('src', '/api/v1/admin/outside-attendances/42/photo')
+  await expect(page.getByRole('link', { name: 'View Location on Google Maps' })).toHaveAttribute('href',
+    'https://www.google.com/maps?q=11.5564000,104.9282000')
+})
 
 test('redirects a protected page and validates the login form', async ({ page }) => {
   await installApi(page, { authenticated: false })
@@ -122,13 +292,15 @@ test('opens the employee holiday calendar from mobile navigation and changes mon
 })
 
 test('requires a fresh successful network check for clock-in', async ({ page }) => {
-  const fixture = await installApi(page)
+  const fixture = await installApi(page, { outside: true })
   await page.goto('/employee')
   await expect(page.getByText('Unauthorized Network', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Clock In', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Go Outside', exact: true })).toBeEnabled()
   fixture.authorize()
   await page.getByRole('button', { name: 'Retry Network Check' }).click()
   await expect(page.getByText('Authorized Company Network', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Go Outside', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Clock In', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Clock Out', exact: true })).toBeEnabled()
 })

@@ -19,6 +19,10 @@ export default function NotificationMessages({ items = [], refresh, closePanel, 
   })
     .format(new Date(item.created_at))
   const missed = item => item.data.event === 'missed_clock_out'
+  const outside = item => item.data.event === 'outside_attendance'
+  const outsideTime = item => new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Phnom_Penh',
+  }).format(new Date(item.data.submitted_at))
   const missedDate = item => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long', timeZone: 'UTC' })
     .format(new Date(`${item.data.attendance_date}T00:00:00Z`))
 
@@ -42,6 +46,11 @@ export default function NotificationMessages({ items = [], refresh, closePanel, 
         refresh()
       }
       const { event, id } = item.data
+      if (outside(item) && can(user, 'outside_attendance.view_all') && Number.isInteger(item.data.outside_attendance_id)) {
+        closePanel?.()
+        navigate(`/admin/outside-attendances/${item.data.outside_attendance_id}`)
+        return
+      }
       if (missed(item) && can(user, 'attendances.view') && Number.isInteger(item.data.attendance_id)) {
         closePanel?.()
         navigate(`/admin/attendances/${item.data.attendance_id}`)
@@ -73,8 +82,12 @@ export default function NotificationMessages({ items = [], refresh, closePanel, 
       <button type="button" className={`notification-message${canClear || item.read_at ? '' : ' notification-unread'}`}
         disabled={opening !== null} onClick={() => open(item)}>
         {!item.read_at && <span className="notification-dot" aria-label={t('unread')} role="img" />}
-        <span className="notification-message-copy"><strong>{t(item.data.event)}</strong>
-          {missed(item) ? <>
+        <span className="notification-message-copy"><strong>{t(outside(item) ? 'go_outside' : item.data.event)}</strong>
+          {outside(item) ? <>
+            <span>{t('outside_notification_message', { name: item.data.employee_name,
+              purpose: i18n.language === 'km' ? item.data.outside_purpose_kh || item.data.outside_purpose : item.data.outside_purpose })}</span>
+            <time dateTime={item.data.submitted_at}>{outsideTime(item)}</time>
+          </> : missed(item) ? <>
             <span>{item.data.employee_name}</span>
             <time dateTime={item.data.attendance_date}>{missedDate(item)}</time>
             {/* <span>{t('view_details')}</span> */}

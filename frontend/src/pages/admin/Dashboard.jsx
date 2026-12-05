@@ -10,6 +10,7 @@ const dashboardCards = [
   ['active_employees', Users], ['working', Activity], ['late', Clock3],
   ['absent', UserMinus], ['on_leave', CalendarCheck], ['not_clocked_in', Users],
   ['pending_leave', ClipboardList], ['clocked_out', CalendarCheck, 'manual_clock_out'],
+  ['outside_attendance_count', CalendarCheck], ['outside_visit_count', ClipboardList],
 ]
 
 function Chart({ title, rows, category = 'attendance_date', lines = false, metrics }) {
@@ -41,7 +42,7 @@ export default function Dashboard() {
       {/* {data && <div><span>{t('missing_clock_out')}</span> <strong>{data.cards.missing_clock_out}</strong></div>} */}
     </div>
     <QueryResult query={query}>{data && <>
-      <div className="stats-grid">{dashboardCards.filter(([key]) => key in data.cards).map(([key, Icon, label = key]) =>
+      <div className="stats-grid">{dashboardCards.filter(([key]) => key in data.cards && (key !== 'outside_visit_count' || data.cards[key] > 0)).map(([key, Icon, label = key]) =>
         <article className="panel stat" key={key}><span className="stat-icon"><Icon size={19} /></span><span>{t(label)}</span><strong>{data.cards[key]}</strong>
           {key === 'clocked_out' && start && <small>{dateOnly(start)}{start !== end && ` – ${dateOnly(end)}`}</small>}
         </article>

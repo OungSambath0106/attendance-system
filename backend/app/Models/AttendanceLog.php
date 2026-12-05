@@ -18,4 +18,9 @@ class AttendanceLog extends Model
     {
         return $this->belongsTo(AllowedNetwork::class, 'allowed_network_id');
     }
+
+    public function outsideAttendance()
+    {
+        return $this->belongsTo(OutsideAttendance::class);
+    }
 }

@@ -73,6 +73,10 @@ export default function Catalog({ module }) {
   const query = useQuery(`/admin/${module}`, { search, page, ...filter })
   const roleOptions = useQuery(action?.kind === 'roles' ? '/admin/options/roles' : null, { id: action?.row.user_id })
   const networks = module === 'allowed-networks'
+  const outsidePurposes = module === 'outside-purposes'
+  const statusPermission = networks ? 'networks.change_status' : outsidePurposes ? 'outside_purposes.change_status' : null
+  const allowCreate = networks ? can(user, 'networks.create') : !outsidePurposes || can(user, 'outside_purposes.create')
+  const allowUpdate = networks ? can(user, 'networks.update') : !outsidePurposes || can(user, 'outside_purposes.update')
   useEffect(() => {
     const timer = setTimeout(() => { setPage(1); setSearch(input) }, 280)
     return () => clearTimeout(timer)
@@ -90,7 +94,7 @@ export default function Catalog({ module }) {
     event.preventDefault(); setBusy(true)
     try {
       const { row, kind } = action
-      if (kind === 'status') await api.patch(`/admin/allowed-networks/${row.id}/status`, { is_active: !row.is_active })
+      if (kind === 'status') await api.patch(`/admin/${module}/${row.id}/status`, { is_active: !row.is_active })
       if (kind === 'reset') await api.post(`/admin/employees/${row.id}/reset-password`, extra)
       if (kind === 'roles') await api.put(`/admin/users/${row.user_id}/roles`, { roles: extra.roles || roleOptions.data?.assigned })
       if (kind === 'delete_holiday') await api.delete(`/admin/holidays/${row.id}`)
@@ -108,7 +112,7 @@ export default function Catalog({ module }) {
   const openAction = (kind, row) => { setExtra({}); setAction({ kind, row }) }
   return <section className="stack"><div className="page-heading"><h1>{t(title || module)}</h1>
     {module === 'holidays' && <Link to="/admin/holidays/calendar">{t('calendar')}</Link>}
-    {(!networks || can(user, 'networks.create')) && <Button onClick={() => setEditor({})}><Plus size={18} />{t('create')}</Button>}</div>
+    {allowCreate && <Button onClick={() => setEditor({})}><Plus size={18} />{t('create')}</Button>}</div>
     <div className="panel stack">
       <div className="filter-grid">
         {module !== 'roles' && <Field label={t('search')} type="search" value={input} onChange={event => setInput(event.target.value)} />}
@@ -125,11 +129,12 @@ export default function Catalog({ module }) {
         ...(module === 'employees' ? [{ key: 'avatar', label: t('avatar'), render: row => row.avatar ? <img className="avatar" alt="" src={`/api/v1/employees/${row.id}/avatar`} /> : <span className="avatar">{row.user?.name?.[0]}</span> }] : []),
         ...attributes,
         ...(networks ? [{ key: 'active', label: t('status'), render: row => <Badge value={row.is_active ? 'active' : 'inactive'} /> }, { key: 'created_by', label: t('created_by'), render: row => row.created_by?.name }, { key: 'created_at', label: t('date'), render: row => dateOnly(row.created_at) }] : []),
+        ...(outsidePurposes ? [{ key: 'active', label: t('status'), render: row => <Badge value={row.is_active ? 'active' : 'inactive'} /> }] : []),
         ...(module === 'roles' ? [{ key: 'permissions', label: t('permissions'), render: row => row.permissions?.length || 0 }] : []),
         { key: 'actions', label: t('actions'), render: row => <div className="row-actions">
-          {(!networks || can(user, 'networks.update')) && !(module === 'roles' && protectedRoles.includes(row.name)) && <ActionIcon icon={Pencil} label={t('edit')} onClick={() => setEditor({ item: row })} />}
+          {allowUpdate && !(module === 'roles' && protectedRoles.includes(row.name)) && <ActionIcon icon={Pencil} label={t('edit')} onClick={() => setEditor({ item: row })} />}
           {module === 'holidays' && <ActionIcon icon={Trash2} label={t('delete_holiday')} onClick={() => openAction('delete_holiday', row)} />}
-          {networks && can(user, 'networks.change_status') && <ActionIcon icon={row.is_active ? ToggleLeft : ToggleRight} label={t(row.is_active ? 'deactivate' : 'activate')} onClick={() => openAction('status', row)} />}
+          {statusPermission && can(user, statusPermission) && <ActionIcon icon={row.is_active ? ToggleLeft : ToggleRight} label={t(row.is_active ? 'deactivate' : 'activate')} onClick={() => openAction('status', row)} />}
           {module === 'employees' && <><ActionIcon icon={KeyRound} label={t('reset_password')} onClick={() => openAction('reset', row)} />
             <ActionIcon icon={Image} label={t('avatar')} onClick={() => openAction('avatar', row)} />
             {can(user, 'attendances.view') && <ActionIcon icon={CalendarClock} label={t('history')} to={`/admin/attendances/employee/${row.id}`} />}

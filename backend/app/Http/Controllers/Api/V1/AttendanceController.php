@@ -52,7 +52,7 @@ class AttendanceController
 
     public function history(Request $request)
     {
-        return $this->ok($this->historyQuery($request)->latest('attendance_date')->paginate(20));
+        return $this->ok(ReportService::withOutsideCounts($this->historyQuery($request))->latest('attendance_date')->paginate(20));
     }
 
     public function summary(Request $request)
@@ -63,7 +63,7 @@ class AttendanceController
             sum(case when '.Attendance::MISSING_SQL.' then 1 else 0 end) as missing_clock_out_days,
             sum(case when '.Attendance::HISTORICAL_MISSING_SQL.' then 1 else 0 end) as historical_missing_clock_out_days',
             [...Attendance::missingBindings(), ...Attendance::missingBindings()],
-        )->groupBy('status')->get());
+        )->selectRaw(ReportService::OUTSIDE_COUNTS_SQL)->withCasts(ReportService::OUTSIDE_COUNT_CASTS)->groupBy('status')->get());
     }
 
     private function historyQuery(Request $request)
@@ -74,6 +74,7 @@ class AttendanceController
             'month' => ['nullable', 'date_format:Y-m'],
             'status' => ['nullable', 'in:present,absent,on_leave,holiday,day_off,incomplete'],
             'clock_out_filter' => ReportService::CLOCK_OUT_FILTER,
+            'clock_in_method' => ['nullable', 'in:office,outside'],
         ]);
         $query = $this->attendance->employee($request)->attendances();
         if (!empty($filters['month'])) {
@@ -86,6 +87,9 @@ class AttendanceController
         }
         if (!empty($filters['status'])) {
             $query->where('status', $filters['status']);
+        }
+        if (!empty($filters['clock_in_method'])) {
+            $query->where('clock_in_method', $filters['clock_in_method']);
         }
         ReportService::filterClockOut($query, $filters['clock_out_filter'] ?? null);
         return $query;

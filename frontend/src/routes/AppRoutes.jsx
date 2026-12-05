@@ -18,6 +18,8 @@ const Requests = lazy(() => import('../pages/shared/Requests'))
 const Profile = lazy(() => import('../pages/employee/Profile'))
 const Schedule = lazy(() => import('../pages/employee/Schedule'))
 const Notifications = lazy(() => import('../pages/shared/Notifications'))
+const OutsideAttendance = lazy(() => import('../pages/shared/OutsideAttendance'))
+const OutsideAttendanceDetail = lazy(() => import('../pages/shared/OutsideAttendance').then(module => ({ default: module.OutsideAttendanceDetail })))
 const Settings = lazy(() => import('../pages/admin/SystemPages').then(module => ({ default: module.Settings })))
 const Permissions = lazy(() => import('../pages/admin/SystemPages').then(module => ({ default: module.Permissions })))
 const ActivityLogs = lazy(() => import('../pages/admin/SystemPages').then(module => ({ default: module.ActivityLogs })))
@@ -65,6 +67,8 @@ export default function AppRoutes() {
         <Route path="attendances" element={gate('attendances.view', <Attendance admin />)} />
         <Route path="attendances/employee/:employeeId" element={gate('attendances.view', <Attendance admin />)} />
         <Route path="attendances/:id" element={gate('attendances.view', <AttendanceDetail />)} />
+        <Route path="outside-attendances" element={gate('outside_attendance.view_all', <OutsideAttendance admin />)} />
+        <Route path="outside-attendances/:id" element={gate('outside_attendance.view_all', <OutsideAttendanceDetail admin />)} />
         <Route path="reports" element={gate('reports.view', <Attendance admin reporting />)} />
         <Route path="leave-requests" element={gate('leave.review', <Requests admin />)} />
         <Route path="activity-logs" element={gate('audit.view', <ActivityLogs />)} />
@@ -76,6 +80,8 @@ export default function AppRoutes() {
       <Route path="employee" element={<PortalLayout />}>
         <Route index element={gate('attendance.self', <EmployeeDashboard />)} />
         <Route path="history" element={gate('attendance.self', <Attendance />)} />
+        <Route path="outside-attendances" element={gate('outside_attendance.view_own', <OutsideAttendance />)} />
+        <Route path="outside-attendances/:id" element={gate('outside_attendance.view_own', <OutsideAttendanceDetail />)} />
         <Route path="leave" element={gate('leave.self', <Requests />)} />
         <Route path="profile" element={gate('profile.self', <Profile />)} />
         <Route path="schedule" element={gate('profile.self', <Schedule />)} />

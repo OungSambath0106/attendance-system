@@ -27,7 +27,7 @@ class AttendanceService
         return $employee;
     }
 
-    private function open(Employee $employee)
+    public function open(Employee $employee)
     {
         return $employee->attendances()->whereNotNull('clock_in_at')->whereNull('clock_out_at')->latest('clock_in_at');
     }
@@ -40,6 +40,8 @@ class AttendanceService
         $date = $schedule['attendance_date'] ?? $now->setTimezone($employee->branch->timezone)->toDateString();
         $record = $this->open($employee)->first() ?? $employee->attendances()->where('attendance_date', $date)->first();
         $eligible = $schedule ? $this->officeSchedule->eligible($employee, $schedule) : null;
+        $withinEligibleSchedule = $this->withinEligibleSchedule($schedule, $eligible, $now);
+        $onApprovedLeave = !$withinEligibleSchedule && $this->officeSchedule->approvedLeave($employee, $date) !== null;
         $open = $record?->clock_in_at && !$record->clock_out_at;
         return [
             'server_time' => $now->toIso8601String(),
@@ -48,7 +50,12 @@ class AttendanceService
             'schedule' => $record?->clock_in_at ? $record->only(['scheduled_start_at', 'scheduled_end_at', 'scheduled_break_start_at', 'scheduled_break_end_at']) : ($eligible ?? $schedule),
             'attendance' => $record,
             'can_clock_out' => (bool) $open,
-            'can_clock_in' => $employee->branch->is_active && !$record?->clock_in_at && !$record?->clock_out_at,
+            'can_clock_in' => $employee->branch->is_active && !$record?->clock_in_at && !$record?->clock_out_at && !$onApprovedLeave,
+            'on_approved_leave' => $onApprovedLeave,
+            'can_go_outside' => $employee->branch->is_active && !$record?->clock_in_at && !$record?->clock_out_at
+                && $withinEligibleSchedule,
+            'outside_purpose' => $record?->clock_in_method === 'outside'
+                ? $record->outsideClockIn()->with('purpose')->first()?->purpose?->only(['name', 'name_kh']) : null,
             'half_day_minutes' => $record ? $this->calculations->halfDayMinutes($record) : null,
             'working_minutes' => $open ? $this->calculations->netMinutes($record, $record->clock_in_at, $now) : ($record?->working_minutes ?? 0),
         ];
@@ -79,7 +86,13 @@ class AttendanceService
                     $schedule = $this->officeSchedule->current($employee, $now);
                     $date = $schedule['attendance_date'] ?? $now->setTimezone($employee->branch->timezone)->toDateString();
                     $holiday = $this->officeSchedule->isHoliday($employee, $date);
-                    $schedule = $schedule ? $this->officeSchedule->eligible($employee, $schedule, $holiday) : null;
+                    $eligible = $schedule ? $this->officeSchedule->eligible($employee, $schedule, $holiday) : null;
+                    abort_if(!$this->withinEligibleSchedule($schedule, $eligible, $now)
+                        && $this->officeSchedule->approvedLeave($employee, $date), 409,
+                        $request->header('Accept-Language') === 'km'
+                            ? 'អ្នកមិនអាចចុះម៉ោងចូលក្នុងអំឡុងពេលឈប់សម្រាកដែលបានអនុម័តទេ។'
+                            : 'You cannot clock in during approved leave.');
+                    $schedule = $eligible;
                     $schedule ??= [
                         'employee_id' => $employee->id, 'branch_id' => $employee->branch_id,
                         'attendance_date' => $date, 'timezone' => $employee->branch->timezone,
@@ -97,13 +110,7 @@ class AttendanceService
                             'success' => false, 'code' => $configured ? 'NETWORK_NOT_ALLOWED' : 'NO_AUTHORIZED_NETWORKS', 'message' => $message,
                         ], 403));
                     }
-                    $record = $employee->attendances()->where('attendance_date', $schedule['attendance_date'])->lockForUpdate()->first();
-                    abort_if($record?->clock_in_at || $record?->clock_out_at, 409, 'Attendance already exists.');
-                    $record ??= new Attendance;
-                    if ($record->status !== 'absent' || $holiday) {
-                        $record->fill($schedule);
-                    }
-                    $record->clock_in_at = $now;
+                    $record = $this->start($employee, $schedule, $now, 'office', $holiday);
                 } else {
                     abort_unless($open && $now->gte($open->clock_in_at), 409, 'No open attendance record is available.');
                     $record = $open;
@@ -111,7 +118,9 @@ class AttendanceService
                     $record->forceFill(['clock_out_method' => 'manual']);
                 }
 
-                $record->fill(['status' => 'present', ...$this->calculations->calculate($record)])->save();
+                if ($event === 'clock_out') {
+                    $record->fill(['status' => 'present', ...$this->calculations->calculate($record)])->save();
+                }
                 AttendanceLog::create([
                     'attendance_id' => $record->id, 'event_type' => $event, 'event_at' => $now,
                     'ip_address' => filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '',
@@ -125,6 +134,36 @@ class AttendanceService
         } catch (UniqueConstraintViolationException $exception) {
             return $this->replay($employee, $requestId, $event) ?? throw $exception;
         }
+    }
+
+    public function startOutside(Employee $employee, CarbonImmutable $now): Attendance
+    {
+        $schedule = $this->officeSchedule->current($employee, $now);
+        $eligible = $schedule ? $this->officeSchedule->eligible($employee, $schedule) : null;
+        abort_unless($this->withinEligibleSchedule($schedule, $eligible, $now), 409, __('outside.ineligible'));
+        return $this->start($employee, $eligible, $now, 'outside');
+    }
+
+    private function withinEligibleSchedule(?array $schedule, ?array $eligible, CarbonImmutable $now): bool
+    {
+        return $eligible && !(
+            ($schedule['scheduled_start_at'] != $eligible['scheduled_start_at'] && $now->lt($eligible['scheduled_start_at']))
+            || ($schedule['scheduled_end_at'] != $eligible['scheduled_end_at'] && $now->gte($eligible['scheduled_end_at']))
+        );
+    }
+
+    private function start(Employee $employee, array $schedule, CarbonImmutable $now, string $method, bool $holiday = false): Attendance
+    {
+        $record = $employee->attendances()->where('attendance_date', $schedule['attendance_date'])->lockForUpdate()->first();
+        abort_if($record?->clock_in_at || $record?->clock_out_at, 409, 'Attendance already exists.');
+        $record ??= new Attendance;
+        if ($record->status !== 'absent' || $holiday || $method === 'outside') {
+            $record->fill($schedule);
+        }
+        $record->clock_in_at = $now;
+        $record->clock_in_method = $method;
+        $record->fill(['status' => 'present', ...$this->calculations->calculate($record)])->save();
+        return $record;
     }
 
     private function replay(Employee $employee, string $requestId, string $event): ?Attendance

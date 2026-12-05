@@ -21,5 +21,19 @@ class RolePermissionSeeder extends Seeder
             $role = Role::findOrCreate($name, 'web');
             $role->givePermissionTo($permissions);
         }
+        $this->grantOutsideAttendance();
+    }
+
+    public function grantOutsideAttendance(): void
+    {
+        $employee = ['outside_attendance.submit', 'outside_attendance.view_own'];
+        $review = ['outside_attendance.view_all', 'outside_attendance.export'];
+        $manage = ['outside_purposes.view', 'outside_purposes.create', 'outside_purposes.update', 'outside_purposes.change_status'];
+        foreach ([...$employee, ...$review, ...$manage] as $permission) {
+            Permission::findOrCreate($permission, 'web');
+        }
+        foreach (['employee' => $employee, 'hr_admin' => $review, 'super_admin' => [...$employee, ...$review, ...$manage]] as $role => $abilities) {
+            Role::findOrCreate($role, 'web')->givePermissionTo($abilities);
+        }
     }
 }

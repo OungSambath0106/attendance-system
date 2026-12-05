@@ -9,6 +9,16 @@ class ReportService
 {
     public const RELATIONS = ['employee.user:id,name', 'employee.department:id,name', 'employee.position:id,name', 'branch:id,name'];
     public const CLOCK_OUT_FILTER = 'nullable|in:normal,missing_clock_out,automatic,manual,historical_missing';
+    public const OUTSIDE_COUNTS_SQL = "sum(case when clock_in_method = 'outside' then 1 else 0 end) as outside_attendance_count,
+        sum((select count(*) from outside_attendances where outside_attendances.attendance_id = attendances.id
+            and outside_attendances.submission_type = 'outside_visit')) as outside_visit_count";
+    public const OUTSIDE_COUNT_CASTS = ['outside_attendance_count' => 'integer', 'outside_visit_count' => 'integer'];
+
+    public static function withOutsideCounts($query)
+    {
+        return $query->withCasts(self::OUTSIDE_COUNT_CASTS)->withCount(['outsideClockIn as outside_attendance_count',
+            'outsideAttendances as outside_visit_count' => fn ($visits) => $visits->where('submission_type', 'outside_visit')]);
+    }
 
     public static function filterClockOut($query, ?string $filter): void
     {
@@ -32,6 +42,7 @@ class ReportService
             'month' => 'nullable|integer|between:1,12', 'year' => 'nullable|integer|between:1900,2100',
             'late' => 'nullable|boolean', 'early' => 'nullable|boolean', 'missing' => 'nullable|boolean',
             'clock_out_filter' => self::CLOCK_OUT_FILTER,
+            'clock_in_method' => 'nullable|in:office,outside',
         ]);
         $today = CarbonImmutable::now(Setting::where('key', 'company_timezone')->value('value') ?? config('attendance.timezone'));
         $period = !empty($input['month']) || !empty($input['year'])
@@ -49,7 +60,7 @@ class ReportService
             $input[$report.'_id'] = $id;
         }
         $query = Attendance::whereBetween('attendance_date', [$start, $end]);
-        foreach (['employee_id', 'branch_id', 'status'] as $field) {
+        foreach (['employee_id', 'branch_id', 'status', 'clock_in_method'] as $field) {
             if (!empty($input[$field])) {
                 $query->where($field, $input[$field]);
             }
@@ -81,6 +92,8 @@ class ReportService
     public function monthly($query)
     {
         return $query->select('employee_id')
+            ->withCasts(self::OUTSIDE_COUNT_CASTS)
+            ->selectRaw(self::OUTSIDE_COUNTS_SQL)
             ->selectRaw("sum(scheduled_start_at is not null and status not in ('holiday','day_off')) as scheduled_days, sum(status in ('present','incomplete')) as present_days, sum(status = 'absent') as absent_days,
                 sum(status = 'on_leave') as leave_days, sum(late_minutes > 0) as late_days,
                 sum(late_minutes) as late_minutes, sum(early_leave_minutes) as early_leave_minutes,

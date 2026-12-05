@@ -56,6 +56,280 @@ class AttendancePolicyTest extends TestCase
             'created_by' => $employee->user_id, 'is_active' => $active]);
     }
 
+    private function outsidePayload(array $overrides = []): array
+    {
+        return array_replace([
+            'outside_purpose_id' => \App\Models\OutsidePurpose::where('name', 'Valuation Site Visit')->value('id'),
+            'photo' => \Illuminate\Http\UploadedFile::fake()->image('evidence.jpg', 320, 240),
+            'latitude' => '11.5564000', 'longitude' => '104.9282000', 'accuracy_meters' => 18.5,
+            'location_captured_at' => CarbonImmutable::now('UTC')->subSeconds(5)->format('Y-m-d\TH:i:s.v\Z'),
+            'request_id' => (string) Str::uuid(), 'remarks' => 'Inspected the work location.',
+        ], $overrides);
+    }
+
+    public function test_outside_clock_in_is_private_idempotent_and_reported_once(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $disk = \Illuminate\Support\Facades\Storage::fake('local');
+        $hr = $this->makeEmployee()->user->assignRole('hr_admin');
+        $unauthorizedAdmin = $this->makeEmployee()->user->assignRole('hr_admin');
+        $unauthorizedAdmin->is_active = false;
+        $unauthorizedAdmin->save();
+        $this->network('45.119.135.61');
+        $this->loginForApi($this->employee->user->assignRole('employee'));
+        $path = '/api/v1/outside-attendances';
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.12']);
+        $this->postJson('/api/v1/attendance/clock-in', ['request_id' => (string) Str::uuid()])->assertForbidden();
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_go_outside', true);
+
+        $payload = $this->outsidePayload();
+        $outsideId = $this->post($path, $payload, ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('data.submission_type', 'outside_clock_in')->assertJsonPath('data.attendance_date', '2026-12-02')
+            ->assertJsonPath('data.latitude', '11.5564000')->assertJsonMissingPath('data.photo_path')->json('data.id');
+        $outside = \App\Models\OutsideAttendance::findOrFail($outsideId);
+        $this->assertSame('outside', $outside->attendance->clock_in_method);
+        $this->assertSame('present', $outside->attendance->status);
+        $this->assertSame('2026-12-02 01:15:00', $outside->attendance->clock_in_at->toDateTimeString());
+        $this->assertSame(15, $outside->attendance->late_minutes);
+        $this->assertSame('198.51.100.12', $outside->ip_address);
+        $disk->assertExists($outside->photo_path);
+        $this->assertMatchesRegularExpression('~^outside-attendance/[0-9a-f-]+\.jpg$~', $outside->photo_path);
+        $this->getJson('/storage/'.$outside->photo_path)->assertForbidden();
+        $event = $outside->attendance->attendanceLogs()->firstOrFail();
+        $this->assertSame('clock_in', $event->event_type);
+        $this->assertNull($event->network_verified);
+        $this->assertNull($event->allowed_network_id);
+        $this->assertSame($outsideId, $event->outside_attendance_id);
+        $this->getJson($path.'/'.$outsideId)->assertOk();
+        $this->get($path.'/'.$outsideId.'/photo')->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->post($path, $payload, ['Accept' => 'application/json'])->assertOk()->assertJsonPath('data.id', $outsideId);
+        $this->assertSame(1, $hr->notifications()->count());
+        $this->assertSame(0, $unauthorizedAdmin->notifications()->count());
+        $notice = $hr->notifications()->firstOrFail()->data;
+        $this->assertSame($outsideId, $notice['outside_attendance_id']);
+        $this->assertSame('2026-12-02', $notice['attendance_date']);
+        $this->assertArrayNotHasKey('photo_path', $notice);
+
+        $this->post($path, $this->outsidePayload(), ['Accept' => 'application/json'])->assertConflict();
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_go_outside', false);
+        $this->assertSame(1, $hr->notifications()->count());
+        $this->assertSame(1, $this->employee->attendances()->count());
+        $this->getJson($path)->assertJsonPath('data.total', 1);
+        $this->getJson('/api/v1/attendance/summary?month=2026-12')->assertOk()
+            ->assertJsonPath('data.0.days', fn ($days) => (int) $days === 1)
+            ->assertJsonPath('data.0.outside_attendance_count', 1)->assertJsonPath('data.0.outside_visit_count', 0);
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-02 09:00:00 UTC'));
+        $this->postJson('/api/v1/attendance/clock-out', ['request_id' => (string) Str::uuid()])->assertOk()->assertJsonPath('data.clock_out_method', 'manual');
+        $this->post($path, $this->outsidePayload(), ['Accept' => 'application/json'])->assertConflict();
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_go_outside', false);
+        $this->assertSame(1, count($disk->allFiles('outside-attendance')));
+
+        $this->loginForApi($this->makeEmployee()->user->assignRole('employee'));
+        $this->getJson($path.'/'.$outsideId)->assertForbidden();
+        $this->getJson($path.'/'.$outsideId.'/photo')->assertForbidden();
+        $this->getJson('/api/v1/admin/outside-attendances')->assertForbidden();
+        $this->getJson($path)->assertJsonPath('data.total', 0);
+        $this->loginForApi($hr);
+        $this->getJson('/api/v1/admin/outside-attendances/'.$outsideId)->assertOk()->assertJsonPath('data.employee.name', 'Test employee');
+        $this->get('/api/v1/admin/outside-attendances/'.$outsideId.'/photo')->assertOk();
+        $this->getJson('/api/v1/admin/outside-attendances?start_date=2026-12-02&end_date=2026-12-02&submission_type=outside_visit')
+            ->assertOk()->assertJsonPath('data.total', 0);
+        $this->getJson('/api/v1/admin/outside-attendances/summary')->assertOk()->assertJsonPath('data.outside_today', 1)
+            ->assertJsonPath('data.employees_outside_today', 1)->assertJsonPath('data.outside_visits_today', 0);
+        $this->getJson('/api/v1/admin/reports/monthly?month=12&year=2026&clock_in_method=outside')->assertOk()
+            ->assertJsonPath('data.data.0.present_days', fn ($days) => (int) $days === 1)->assertJsonPath('data.data.0.outside_visit_count', 0);
+        $this->get('/api/v1/admin/outside-attendances/export/excel')->assertOk()->assertDownload('outside-attendance.xlsx');
+    }
+
+    public function test_office_clock_in_disables_go_outside_and_allows_remote_clock_out(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->network('45.119.135.61');
+        $this->loginForApi($this->employee->user->assignRole('employee'));
+        $this->withServerVariables(['REMOTE_ADDR' => '45.119.135.61']);
+        $attendanceId = $this->postJson('/api/v1/attendance/clock-in', ['request_id' => (string) Str::uuid()])
+            ->assertOk()->assertJsonPath('data.clock_in_method', 'office')->json('data.id');
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-02 03:00:00 UTC'));
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.12']);
+        $this->post('/api/v1/outside-attendances', $this->outsidePayload(), ['Accept' => 'application/json'])->assertConflict();
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_go_outside', false)
+            ->assertJsonPath('data.attendance.clock_in_method', 'office')
+            ->assertJsonPath('data.attendance.clock_in_at', '2026-12-02T01:15:00.000000Z');
+        $this->postJson('/api/v1/attendance/clock-out', ['request_id' => (string) Str::uuid()])
+            ->assertOk()->assertJsonPath('data.id', $attendanceId);
+    }
+
+    public function test_outside_clock_in_on_company_network_still_uses_the_midnight_scheduler(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->network('45.119.135.61');
+        $this->loginForApi($this->employee->user->assignRole('employee'));
+        $this->withServerVariables(['REMOTE_ADDR' => '45.119.135.61']);
+        $this->post('/api/v1/outside-attendances', $this->outsidePayload(), ['Accept' => 'application/json'])->assertCreated();
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-02 17:00:30 UTC'));
+        $this->assertSame(['processed' => 1, 'failed' => 0], app(\App\Services\AutoClockOutService::class)->process());
+        $attendance = $this->employee->attendances()->firstOrFail();
+        $this->assertSame('2026-12-02', $attendance->attendance_date);
+        $this->assertSame('2026-12-02 17:00:00', $attendance->clock_out_at->toDateTimeString());
+        $this->assertTrue($attendance->missing_clock_out);
+        $this->assertSame('outside', $attendance->clock_in_method);
+        $this->assertSame(0, $attendance->overtime_minutes);
+    }
+
+    public function test_outside_submission_rejects_invalid_evidence_and_inactive_purposes(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->loginForApi($this->employee->user->assignRole('employee'));
+        $path = '/api/v1/outside-attendances';
+        $cases = [
+            ['photo', null], ['latitude', null], ['longitude', null], ['latitude', 91], ['longitude', -181],
+            ['accuracy_meters', 101], ['accuracy_meters', -1],
+            ['location_captured_at', '2026-12-02T01:13:00.000Z'],
+            ['photo', \Illuminate\Http\UploadedFile::fake()->createWithContent('fake.jpg', 'text')],
+            ['photo', \Illuminate\Http\UploadedFile::fake()->image('oversized.jpg')->size(501)],
+            ['photo', \Illuminate\Http\UploadedFile::fake()->image('too-wide.jpg', 1601, 100)],
+        ];
+        foreach ($cases as [$field, $value]) {
+            $this->post($path, $this->outsidePayload([$field => $value]), ['Accept' => 'application/json'])
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+        $other = \App\Models\OutsidePurpose::where('name', 'Other')->firstOrFail();
+        $this->post($path, $this->outsidePayload(['outside_purpose_id' => $other->id, 'remarks' => ' ']), ['Accept' => 'application/json'])
+            ->assertUnprocessable()->assertJsonValidationErrors('remarks');
+        $other->update(['is_active' => false]);
+        $this->post($path, $this->outsidePayload(['outside_purpose_id' => $other->id]), ['Accept' => 'application/json'])
+            ->assertUnprocessable()->assertJsonValidationErrors('outside_purpose_id');
+        $this->assertSame(0, $this->employee->attendances()->count());
+    }
+
+    public function test_outside_clock_in_notifications_keep_the_overnight_attendance_date(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $hr = $this->makeEmployee()->user->assignRole('hr_admin');
+        $days = array_map(fn ($day) => $day['day_of_week'] === 3
+            ? [...$day, 'start_time' => '22:00', 'end_time' => '06:00', 'break_start' => null, 'break_end' => null, 'break_minutes' => 0, 'is_working_day' => true]
+            : $day, OfficeScheduleService::defaults());
+        Setting::updateOrCreate(['key' => 'office_schedule'], ['value' => json_encode($days, JSON_THROW_ON_ERROR)]);
+        $this->loginForApi($this->employee->user->assignRole('employee'));
+        $path = '/api/v1/outside-attendances';
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-02 19:00:00 UTC'));
+        $outsideId = $this->post($path, $this->outsidePayload(), ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('data.attendance_date', '2026-12-02')->assertJsonPath('data.submission_type', 'outside_clock_in')->json('data.id');
+        $data = $hr->notifications()->get()->firstWhere('data.outside_attendance_id', $outsideId)->data;
+        $this->assertSame('2026-12-02', $data['attendance_date']);
+        $this->assertSame('2026-12-03', CarbonImmutable::parse($data['submitted_at'])->setTimezone('Asia/Phnom_Penh')->toDateString());
+    }
+
+    public function test_admin_purpose_changes_are_permissioned_and_audited(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $path = '/api/v1/admin/outside-purposes';
+        $this->loginForApi($this->makeEmployee()->user->assignRole('hr_admin'));
+        $this->postJson($path, ['name' => 'Site Research'])->assertForbidden();
+        $this->loginForApi($this->makeEmployee()->user->assignRole('super_admin'));
+        $purpose = $this->postJson($path, ['name' => 'Site Research', 'name_kh' => 'ស្រាវជ្រាវទីតាំង'])
+            ->assertCreated()->assertJsonPath('data.is_active', true)->json('data.id');
+        $this->putJson($path.'/'.$purpose, ['name' => 'Site Survey'])->assertOk()->assertJsonPath('data.name', 'Site Survey');
+        $this->patchJson($path.'/'.$purpose.'/status', ['is_active' => false])->assertOk()->assertJsonPath('data.is_active', false);
+        $this->getJson($path.'/'.$purpose)->assertOk()->assertJsonPath('data.is_active', false);
+        $this->assertDatabaseHas('activity_logs', ['subject_type' => 'OutsidePurpose', 'subject_id' => $purpose, 'action' => 'outside_purpose.status_changed']);
+        $this->loginForApi($this->employee->user->assignRole('employee'));
+        $this->getJson('/api/v1/outside-purposes')->assertOk()->assertJsonMissing(['id' => $purpose]);
+    }
+
+    public function test_mysql_serializes_competing_office_clock_in_and_outside_retries(): void
+    {
+        if (config('database.default') !== 'mysql' || !preg_match('/^attendance_outside_test_[a-f0-9]+$/', DB::getDatabaseName())) {
+            $this->markTestSkipped('Run this test against a dedicated attendance_outside_test_* MySQL database.');
+        }
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $this->employee->user->assignRole('employee');
+        $this->network('45.119.135.61');
+        $outsideId = (string) Str::uuid();
+        $purpose = $this->outsidePayload()['outside_purpose_id'];
+        $worker = <<<'PHP'
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            Carbon\CarbonImmutable::setTestNow('2026-12-02 01:15:00 UTC');
+            $user = App\Models\User::findOrFail($argv[2]);
+            $ip = $argv[1] === 'office' ? '45.119.135.61' : '198.51.100.12';
+            $request = Illuminate\Http\Request::create('/', 'POST', [], [], [], ['REMOTE_ADDR' => $ip]);
+            $request->setUserResolver(fn () => $user);
+            echo "ready\n";
+            try {
+                if ($argv[1] === 'office') {
+                    $record = $app->make(App\Services\AttendanceService::class)->clock($request, $argv[3], 'clock_in');
+                } else {
+                    $record = $app->make(App\Services\OutsideAttendanceService::class)->submit($request, [
+                        'request_id' => $argv[3], 'outside_purpose_id' => $argv[4],
+                        'photo' => Illuminate\Http\UploadedFile::fake()->image('evidence.jpg', 320, 240),
+                        'latitude' => 11.55, 'longitude' => 104.92, 'accuracy_meters' => 10,
+                        'location_captured_at' => '2026-12-02T01:14:55.000Z',
+                    ]);
+                }
+                echo $record->id;
+            } catch (Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $conflict) {
+                if ($conflict->getStatusCode() !== 409) {
+                    throw $conflict;
+                }
+                echo 'conflict';
+            }
+            PHP;
+        DB::commit();
+        DB::beginTransaction();
+        $workers = [];
+        try {
+            Employee::whereKey($this->employee->id)->lockForUpdate()->firstOrFail();
+            foreach ([['office', (string) Str::uuid()], ['outside', $outsideId], ['outside', $outsideId]] as [$kind, $uuid]) {
+                $process = new \Symfony\Component\Process\Process([PHP_BINARY, '-r', $worker, $kind,
+                    (string) $this->employee->user_id, $uuid, (string) $purpose], base_path(), timeout: 20);
+                $process->start();
+                $workers[$kind][] = $process;
+            }
+            foreach ([...$workers['office'], ...$workers['outside']] as $process) {
+                $this->assertTrue($process->waitUntil(fn ($type, $output) => str_contains($output, 'ready')));
+            }
+            DB::commit();
+            foreach ([...$workers['office'], ...$workers['outside']] as $process) {
+                $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            }
+            $this->assertSame($workers['outside'][0]->getOutput(), $workers['outside'][1]->getOutput());
+            $this->assertSame(1, $this->employee->attendances()->count());
+            $record = $this->employee->attendances()->firstOrFail();
+            if ($record->clock_in_method === 'office') {
+                $this->assertStringContainsString('conflict', $workers['outside'][0]->getOutput());
+                $this->assertSame(0, $record->outsideAttendances()->count());
+            } else {
+                $this->assertStringContainsString('conflict', $workers['office'][0]->getOutput());
+                $this->assertSame('outside_clock_in', $record->outsideAttendances()->sole()->submission_type);
+            }
+            $this->assertSame(1, $record->attendanceLogs()->where('event_type', 'clock_in')->count());
+        } finally {
+            foreach ($workers as $group) {
+                foreach ($group as $process) {
+                    $process->stop(0);
+                }
+            }
+            if (DB::transactionLevel() === 0) {
+                DB::beginTransaction();
+            }
+            // Subsequent cases share the isolated schema but expect a clean attendance fixture.
+            foreach ($this->employee->attendances as $record) {
+                $record->attendanceLogs()->delete();
+                $record->outsideAttendances()->delete();
+                $record->delete();
+            }
+            $this->employee->update(['status' => 'inactive']);
+            DB::commit();
+            DB::beginTransaction();
+        }
+    }
+
     private function request(string $ip, ?Employee $employee = null, array $headers = []): Request
     {
         $request = Request::create('/', 'POST', [], [], [], ['REMOTE_ADDR' => $ip, ...$headers]);
@@ -387,7 +661,97 @@ class AttendancePolicyTest extends TestCase
         $this->assertDatabaseHas('leave_requests', ['id' => $id, 'total_days' => 0.5]);
         $this->loginForApi($employee);
         $this->getJson('/api/v1/attendance/today')->assertOk()
-            ->assertJsonPath('data.schedule.scheduled_start_at', '2026-12-02T06:00:00.000000Z');
+            ->assertJsonPath('data.schedule.scheduled_start_at', '2026-12-02T06:00:00.000000Z')
+            ->assertJsonPath('data.can_clock_in', false);
+        $this->network('45.119.135.61');
+        $this->withServerVariables(['REMOTE_ADDR' => '45.119.135.61']);
+        $this->postJson('/api/v1/attendance/clock-in', ['request_id' => (string) Str::uuid()])->assertConflict();
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-02 06:00:00 UTC'));
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_clock_in', true);
+        $this->postJson('/api/v1/attendance/clock-in', ['request_id' => (string) Str::uuid()])->assertOk();
+    }
+
+    public function test_office_clock_in_is_blocked_by_approved_full_day_leave(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $this->network('45.119.135.61');
+        $employee = $this->employee->user->assignRole('employee');
+        $reviewer = $this->makeEmployee()->user->assignRole('hr_admin');
+        $type = \App\Models\LeaveType::firstOrCreate(['name' => 'Full Day Test Leave']);
+        $this->loginForApi($employee);
+        $id = $this->postJson('/api/v1/leave-requests', [
+            'leave_type_id' => $type->id, 'start_date' => '2026-12-02', 'end_date' => '2026-12-02',
+            'start_portion' => 'full_day', 'end_portion' => 'full_day', 'reason' => 'Approved leave fixture',
+        ])->assertCreated()->json('data.id');
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_clock_in', true);
+        $this->loginForApi($reviewer);
+        $this->postJson("/api/v1/admin/leave-requests/$id/approve")->assertOk();
+        $this->loginForApi($employee);
+        $this->withServerVariables(['REMOTE_ADDR' => '45.119.135.61']);
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_clock_in', false)
+            ->assertJsonPath('data.on_approved_leave', true)->assertJsonPath('data.can_go_outside', false);
+        $this->postJson('/api/v1/attendance/clock-in', ['request_id' => (string) Str::uuid()])->assertConflict();
+        $this->assertSame(0, $this->employee->attendances()->whereNotNull('clock_in_at')->count());
+        $cancel = "/api/v1/admin/leave-requests/$id/cancel-approved-date";
+        $payload = ['leave_date' => '2026-12-02', 'reason' => 'Employee returned to work.'];
+        $this->postJson($cancel, $payload)->assertForbidden();
+        $this->loginForApi($reviewer);
+        $this->postJson($cancel, ['leave_date' => $payload['leave_date']])->assertUnprocessable()->assertJsonValidationErrors('reason');
+        $this->postJson($cancel, $payload)->assertOk()->assertJsonPath('data.status', 'cancelled');
+        $this->postJson($cancel, $payload)->assertConflict();
+        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'total_days' => 0, 'reviewed_by' => $reviewer->id]);
+        $this->assertDatabaseHas('activity_logs', ['subject_id' => $id, 'action' => 'leave.approved_date_cancelled']);
+        $this->assertSame(1, $employee->notifications()->where('data->event', 'leave_approved_date_cancelled')->count());
+        $this->loginForApi($employee);
+        $this->getJson("/api/v1/leave-requests/$id")->assertJsonPath('data.date_cancellations.0.reason', $payload['reason']);
+        $this->getJson('/api/v1/attendance/today')->assertJsonPath('data.can_clock_in', true)->assertJsonPath('data.can_go_outside', true);
+        $this->postJson('/api/v1/attendance/clock-in', ['request_id' => (string) Str::uuid()])->assertOk()
+            ->assertJsonPath('data.clock_in_at', '2026-12-02T01:15:00.000000Z');
+    }
+
+    public function test_cancelling_middle_leave_date_preserves_approval_on_other_dates(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        Setting::updateOrCreate(['key' => 'office_schedule'], ['value' => json_encode(OfficeScheduleService::defaults(), JSON_THROW_ON_ERROR)]);
+        $employee = $this->employee->user->assignRole('employee');
+        $reviewer = $this->makeEmployee()->user->assignRole('hr_admin');
+        $type = \App\Models\LeaveType::firstOrCreate(['name' => 'Multi Day Test Leave']);
+        $this->loginForApi($employee);
+        $id = $this->postJson('/api/v1/leave-requests', [
+            'leave_type_id' => $type->id, 'start_date' => '2026-12-02', 'end_date' => '2026-12-04',
+            'start_portion' => 'morning', 'end_portion' => 'afternoon', 'reason' => 'Three dates with half-day ends',
+        ])->assertCreated()->json('data.id');
+        $this->loginForApi($reviewer);
+        $this->postJson("/api/v1/admin/leave-requests/$id/approve")->assertOk();
+        $cancel = "/api/v1/admin/leave-requests/$id/cancel-approved-date";
+        $options = "/api/v1/admin/leave-requests/$id/cancellation-dates";
+        $this->getJson($options)->assertOk()->assertJsonPath('data.0.portion', 'morning')
+            ->assertJsonPath('data.1.leave_date', '2026-12-03')->assertJsonPath('data.1.portion', 'full_day')
+            ->assertJsonPath('data.2.portion', 'afternoon');
+        $this->postJson($cancel, ['leave_date' => '2026-12-05', 'reason' => 'Out of range'])->assertUnprocessable();
+        $this->postJson($cancel, ['leave_date' => '2026-12-03', 'reason' => 'Working the middle date'])->assertOk()
+            ->assertJsonPath('data.status', 'approved')->assertJsonPath('data.date_cancellations.0.leave_date', '2026-12-03');
+        $this->getJson($options)->assertJsonPath('data.1.can_cancel', false)->assertJsonPath('data.1.cancelled', true);
+        $this->postJson($cancel, ['leave_date' => '2026-12-03', 'reason' => 'Duplicate'])->assertConflict();
+        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'total_days' => 1, 'start_portion' => 'morning', 'end_portion' => 'afternoon']);
+        $schedule = app(OfficeScheduleService::class);
+        $this->assertSame($id, $schedule->approvedLeave($this->employee, '2026-12-02')->id);
+        $this->assertNull($schedule->approvedLeave($this->employee, '2026-12-03'));
+        $this->assertSame($id, $schedule->approvedLeave($this->employee, '2026-12-04')->id);
+        $this->employee->load('leaveRequests.dateCancellations');
+        $this->assertNull($schedule->approvedLeave($this->employee, '2026-12-03'));
+        $this->loginForApi($employee);
+        $this->postJson('/api/v1/leave-requests', [
+            'leave_type_id' => $type->id, 'start_date' => '2026-12-03', 'end_date' => '2026-12-03',
+            'start_portion' => 'full_day', 'end_portion' => 'full_day', 'reason' => 'Reapplied on the released date',
+        ])->assertCreated();
+        $this->loginForApi($reviewer);
+        $this->postJson($cancel, ['leave_dates' => ['2026-12-02', '2026-12-05'], 'reason' => 'Invalid batch'])->assertUnprocessable();
+        $this->assertDatabaseMissing('leave_date_cancellations', ['leave_request_id' => $id, 'leave_date' => '2026-12-02']);
+        $this->postJson($cancel, ['leave_dates' => ['2026-12-02', '2026-12-04'], 'reason' => 'Working both remaining dates'])->assertOk()
+            ->assertJsonPath('data.status', 'cancelled')->assertJsonCount(3, 'data.date_cancellations');
+        $this->assertDatabaseHas('leave_requests', ['id' => $id, 'total_days' => 0]);
+        $this->assertSame(1, $employee->notifications()->where('data->event', 'leave_approved_dates_cancelled')->count());
     }
 
     public function test_correction_endpoints_are_retired_and_historical_attendance_is_retained(): void

@@ -71,6 +71,12 @@ function LeaveDetails({ id, close }) {
       </dl>
       <div><h3>{t('reason')}</h3><p className="request-detail-text">{row.reason}</p></div>
       {row.review_note && <div><h3>{t('review_note')}</h3><p className="request-detail-text">{row.review_note}</p></div>}
+      {row.date_cancellations?.length > 0 && <div className="stack"><h3>{t('cancelled_leave_dates')}</h3>
+        <ul>{row.date_cancellations.map(entry => <li key={entry.leave_date}>
+          <strong>{dateOnly(entry.leave_date)}</strong>{entry.cancelled_by && ` · ${entry.cancelled_by}`}
+          <p className="request-detail-text">{entry.reason}</p>
+        </li>)}</ul>
+      </div>}
       {row.has_attachment && <a href={`/api/v1/leave-requests/${row.id}/attachment`}>{t('attachment')}</a>}
     </div>}
   </QueryResult></Modal>
@@ -92,15 +98,30 @@ export default function Requests({ admin = false }) {
   const [create, setCreate] = useState(false)
   const [review, setReview] = useState(null)
   const [note, setNote] = useState('')
+  const [leaveDates, setLeaveDates] = useState([])
   const [busy, setBusy] = useState(false)
   const query = useQuery(path, { page, status: status || undefined })
-  const edit = (row, action) => { setNote(''); setReview({ row, action }) }
+  const edit = (row, action) => {
+    setNote('')
+    setLeaveDates([])
+    setReview({ row, action })
+  }
+  const cancellingApproved = review?.action === 'cancel-approved-date'
+  const dates = useQuery(cancellingApproved ? `${path}/${review.row.id}/cancellation-dates` : null)
+  const canCancelDates = leaveDates.length > 0 &&
+    leaveDates.every(date => dates.data?.some(entry => entry.leave_date === date && entry.can_cancel))
 
   async function transition(event) {
-    event.preventDefault(); setBusy(true)
+    event.preventDefault()
+    if (busy || (cancellingApproved && !canCancelDates)) return
+    setBusy(true)
     try {
-      await api.post(`${path}/${review.row.id}/${review.action}`, { review_note: note || null })
-      setReview(null); query.refresh(); toast.success(t('saved'))
+      await api.post(`${path}/${review.row.id}/${review.action}`, cancellingApproved
+        ? { leave_dates: leaveDates, reason: note.trim() } : { review_note: note || null })
+      setReview(null); query.refresh()
+      toast.success(t(cancellingApproved
+        ? leaveDates.length === 1 ? 'leave_approved_date_cancelled' : 'leave_approved_dates_cancelled'
+        : 'saved'))
     } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
   }
 
@@ -120,15 +141,30 @@ export default function Requests({ admin = false }) {
           <ActionIcon icon={Eye} label={t('details')} onClick={() => selectRequest(row.id)} />
           {row.has_attachment && <ActionIcon icon={Paperclip} label={t('attachment')} href={`/api/v1/leave-requests/${row.id}/attachment`} />}
           {row.status === 'pending' && (admin ? ['approve', 'reject'] : ['cancel']).map(action => <ActionIcon key={action} icon={action === 'approve' ? Check : X} label={t(action)} onClick={() => edit(row, action)} />)}
+          {admin && row.status === 'approved' && <ActionIcon icon={X} label={t('cancel_approved_leave')} onClick={() => edit(row, 'cancel-approved-date')} />}
         </div> },
       ]} /><Pagination data={query.data} onChange={setPage} /></QueryResult>
     </div>
     {requestId && /^\d+$/.test(requestId) && <LeaveDetails key={requestId} id={requestId} close={() => selectRequest(null)} />}
     {create && <RequestForm path={path} close={() => setCreate(false)} saved={() => { setCreate(false); query.refresh() }} />}
-    {review && <Modal title={t(review.action)} close={() => setReview(null)}><form className="stack" onSubmit={transition}>
+    {review && <Modal title={t(cancellingApproved ? 'cancel_approved_leave' : review.action)} close={() => setReview(null)}><form className="stack" onSubmit={transition}>
       <p>{review.row.reason}</p>
-      {admin && <Field label={t('review_note')}><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>}
-      <Button type="submit" disabled={busy}>{t('confirm')}</Button>
+      {cancellingApproved && <QueryResult query={dates}><fieldset className="stack">
+        <legend>{t('leave_date_to_cancel')}</legend>
+        {!dates.data?.some(entry => entry.can_cancel) && <p>{t('leave_no_cancellable_dates')}</p>}
+        {dates.data?.map(entry => <label className="leave-date-option" key={entry.leave_date}>
+          <input type="checkbox" name="leave_dates" value={entry.leave_date} checked={leaveDates.includes(entry.leave_date)}
+            disabled={!entry.can_cancel || busy} onChange={event => {
+              const { checked } = event.target
+              setLeaveDates(selected => checked ? [...selected, entry.leave_date] : selected.filter(date => date !== entry.leave_date))
+            }} />
+          <span>{dateOnly(entry.leave_date)} : {t(entry.portion)}{entry.cancelled && ` (${t('cancelled')})`}</span>
+        </label>)}
+      </fieldset></QueryResult>}
+      {admin && <Field label={t(cancellingApproved ? 'leave_cancellation_reason' : 'review_note')}>
+        <textarea required={cancellingApproved} maxLength={4000} value={note} onChange={event => setNote(event.target.value)} />
+      </Field>}
+      <Button type="submit" disabled={busy || (cancellingApproved && !canCancelDates)}>{t('confirm')}</Button>
     </form></Modal>}
   </section>
 }
