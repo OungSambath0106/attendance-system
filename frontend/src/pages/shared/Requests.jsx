@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
 import { api, errorText } from '../../api/axios'
 import ActionIcon from '../../components/common/ActionIcon'
-import { Badge, Button, DataTable, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
+import { Badge, Button, DataTable, EmptyState, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
 import { useQuery } from '../../hooks/useQuery'
 import { dateOnly } from '../../utils/dateUtils'
 
@@ -82,6 +82,18 @@ function LeaveDetails({ id, close }) {
   </QueryResult></Modal>
 }
 
+function LeaveTotals({ revision }) {
+  const path = '/leave-requests'
+  const total = useQuery(path, { revision })
+  const approved = useQuery(path, { status: 'approved', revision })
+  const pending = useQuery(path, { status: 'pending', revision })
+  const rejected = useQuery(path, { status: 'rejected', revision })
+  return <div className="panel emp-stat-grid">
+    {Object.entries({ emp_total_requests: total, approved, pending, rejected }).map(([label, query]) =>
+      <div key={label}><strong>{query.data?.total ?? '—'}</strong><Badge value={label} /></div>)}
+  </div>
+}
+
 export default function Requests({ admin = false }) {
   const { t } = useTranslation()
   const path = `${admin ? '/admin' : ''}/leave-requests`
@@ -100,6 +112,7 @@ export default function Requests({ admin = false }) {
   const [note, setNote] = useState('')
   const [leaveDates, setLeaveDates] = useState([])
   const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
   const query = useQuery(path, { page, status: status || undefined })
   const edit = (row, action) => {
     setNote('')
@@ -119,6 +132,7 @@ export default function Requests({ admin = false }) {
       await api.post(`${path}/${review.row.id}/${review.action}`, cancellingApproved
         ? { leave_dates: leaveDates, reason: note.trim() } : { review_note: note || null })
       setReview(null); query.refresh()
+      if (!admin) setRevision(value => value + 1)
       toast.success(t(cancellingApproved
         ? leaveDates.length === 1 ? 'leave_approved_date_cancelled' : 'leave_approved_dates_cancelled'
         : 'saved'))
@@ -126,10 +140,11 @@ export default function Requests({ admin = false }) {
   }
 
   return <section className="stack"><div className="page-heading"><h1>{t('leave_requests')}</h1>
-    {!admin && <Button onClick={() => setCreate(true)}><Plus size={18} />{t('create')}</Button>}</div>
+    {!admin && <Button onClick={() => setCreate(true)}><Plus size={18} />{t('emp_request_leave')}</Button>}</div>
+    {!admin && <LeaveTotals revision={revision} />}
     <div className="panel stack"><div className="filter-grid"><Field label={t('status')}><select value={status} onChange={event => { setPage(1); setStatus(event.target.value) }}>
       <option value="">{t('all')}</option>{['pending', 'approved', 'rejected', 'cancelled'].map(value => <option value={value} key={value}>{t(value)}</option>)}</select></Field></div>
-      <QueryResult query={query}><DataTable rows={query.data?.data} columns={[
+      <QueryResult query={query}>{admin ? <DataTable rows={query.data?.data} columns={[
         ...(admin ? [{ key: 'employee', label: t('employee'), render: row => row.employee?.user?.name }] : []),
           { key: 'leave_type', label: t('leave_type_id'), render: row => row.leave_type?.name },
           { key: 'range', label: t('date'), render: row => `${dateOnly(row.start_date)} – ${dateOnly(row.end_date)}` },
@@ -143,10 +158,18 @@ export default function Requests({ admin = false }) {
           {row.status === 'pending' && (admin ? ['approve', 'reject'] : ['cancel']).map(action => <ActionIcon key={action} icon={action === 'approve' ? Check : X} label={t(action)} onClick={() => edit(row, action)} />)}
           {admin && row.status === 'approved' && <ActionIcon icon={X} label={t('cancel_approved_leave')} onClick={() => edit(row, 'cancel-approved-date')} />}
         </div> },
-      ]} /><Pagination data={query.data} onChange={setPage} /></QueryResult>
+      ]} /> : query.data?.data?.length ? <div className="emp-grid">{query.data.data.map(row => <article className="panel stack" key={row.id}>
+        <div className="emp-inline"><h2>{row.leave_type?.name}</h2><Badge value={row.status} /></div>
+        <p>{dateOnly(row.start_date)} – {dateOnly(row.end_date)}</p>
+        <p className="muted">{t(row.start_portion)}{row.start_date !== row.end_date && ` / ${t(row.end_portion)}`} · {t('total_days')}: {row.total_days}</p>
+        <p className="request-detail-text">{row.reason}</p>
+        <div className="emp-inline"><Button variant="plain" onClick={() => selectRequest(row.id)}>{t('details')}</Button>
+          {row.status === 'pending' && <Button variant="plain" onClick={() => edit(row, 'cancel')}>{t('cancel')}</Button>}
+        </div>
+      </article>)}</div> : <EmptyState />}<Pagination data={query.data} onChange={setPage} /></QueryResult>
     </div>
     {requestId && /^\d+$/.test(requestId) && <LeaveDetails key={requestId} id={requestId} close={() => selectRequest(null)} />}
-    {create && <RequestForm path={path} close={() => setCreate(false)} saved={() => { setCreate(false); query.refresh() }} />}
+    {create && <RequestForm path={path} close={() => setCreate(false)} saved={() => { setCreate(false); query.refresh(); setRevision(value => value + 1) }} />}
     {review && <Modal title={t(cancellingApproved ? 'cancel_approved_leave' : review.action)} close={() => setReview(null)}><form className="stack" onSubmit={transition}>
       <p>{review.row.reason}</p>
       {cancellingApproved && <QueryResult query={dates}><fieldset className="stack">

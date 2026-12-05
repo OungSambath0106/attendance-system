@@ -10,6 +10,8 @@ import { definitions } from '../pages/admin/catalogDefinitions'
 
 const AdminDashboard = lazy(() => import('../pages/admin/Dashboard'))
 const EmployeeDashboard = lazy(() => import('../pages/employee/Dashboard'))
+const EmployeeLayout = lazy(() => import('../layouts/EmployeeLayout'))
+const EmployeeHistory = lazy(() => import('../pages/employee/History'))
 const HolidayCalendar = lazy(() => import('../pages/shared/HolidayCalendar'))
 const Catalog = lazy(() => import('../pages/admin/Catalog.jsx'))
 const Attendance = lazy(() => import('../pages/shared/AttendanceList'))
@@ -77,9 +79,9 @@ export default function AppRoutes() {
         <Route path="notifications" element={<Notifications />} />
         <Route path="*" element={<ErrorPage />} />
       </Route>
-      <Route path="employee" element={<PortalLayout />}>
+      <Route path="employee" element={<EmployeeLayout />}>
         <Route index element={gate('attendance.self', <EmployeeDashboard />)} />
-        <Route path="history" element={gate('attendance.self', <Attendance />)} />
+        <Route path="history" element={gate('attendance.self', <EmployeeHistory />)} />
         <Route path="outside-attendances" element={gate('outside_attendance.view_own', <OutsideAttendance />)} />
         <Route path="outside-attendances/:id" element={gate('outside_attendance.view_own', <OutsideAttendanceDetail />)} />
         <Route path="leave" element={gate('leave.self', <Requests />)} />

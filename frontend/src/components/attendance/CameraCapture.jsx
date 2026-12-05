@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Camera } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, Field } from '../common/UI'
 
@@ -67,7 +68,8 @@ export default function CameraCapture({ onPhoto, hasPhoto, disabled }) {
     }
   }
 
-  return <div className="stack">
+  return <div className="stack emp-camera">
+    {!hasPhoto && !live && <div className="emp-inline"><span className="emp-tile-icon"><Camera size={20} /></span><p className="muted">{t('emp_camera_hint')}</p></div>}
     <div className="form-grid">
       <Field label={t(hasPhoto ? 'retake_photo' : 'take_photo')} type="file" accept="image/*" capture="environment"
         disabled={disabled || live || starting} onChange={choose} />

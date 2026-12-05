@@ -2,6 +2,8 @@
 
 Cambodia Angkor Real Estate employee attendance for a single company with multiple branches. The Laravel JSON API owns schedules, permissions and attendance timestamps. The React JSX portal serves employees and administrators.
 
+The current build version is in [VERSION](VERSION). See the [changelog](CHANGELOG.md), [V1 recovery](docs/versions/V1.md), and [V2 employee portal and QA guide](docs/versions/V2.md). Stop the services and preserve working changes before switching between `version/v1` and `version/v2`.
+
 **Office clock-in requires an active authorized network for the employee’s branch. Clock-out accepts any internet connection.** The installation starts with the supplied public IP `45.119.135.61` after administrator setup. Verify that address before deployment.
 
 | Directory | Purpose |

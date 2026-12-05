@@ -10,7 +10,7 @@ import { dateOnly } from '../../utils/dateUtils'
 import { outsideDateTime, purposeName } from '../../components/attendance/OutsideAttendanceForm'
 import ActionIcon from '../../components/common/ActionIcon'
 import ReferenceSelect from '../../components/common/ReferenceSelect'
-import { Badge, Button, DataTable, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
+import { Badge, Button, DataTable, EmptyState, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
 import { can } from '../../components/layout/navigation'
 
 const pathFor = admin => `${admin ? '/admin' : ''}/outside-attendances`
@@ -124,6 +124,7 @@ export default function OutsideAttendance({ admin = false }) {
   ]
   return <section className="stack">
     <div className="page-heading"><h1>{t('outside_attendance')}</h1>
+      {!admin && can(user, 'outside_attendance.submit') && <Link className="button button-primary" to="/employee?outside=1"><MapPin size={18} />{t('go_outside')}</Link>}
       {admin && can(user, 'outside_attendance.export') && <Button disabled={exporting} onClick={download}>
         <Download size={18} />{t(exporting ? 'loading' : 'export_excel')}
       </Button>}
@@ -147,7 +148,18 @@ export default function OutsideAttendance({ admin = false }) {
           <option value="newest">{t('outside_newest')}</option><option value="oldest">{t('outside_oldest')}</option>
         </select></Field>
       </div>
-      <QueryResult query={query}><DataTable rows={query.data?.data} columns={columns} />
+      <QueryResult query={query}>{admin ? <DataTable rows={query.data?.data} columns={columns} />
+        : query.data?.data?.length ? <div className="emp-grid">
+          {query.data.data.map(row => <article className="panel stack" key={row.id}>
+            <div className="emp-inline"><button type="button" className="outside-evidence-button" aria-label={t('outside_view_photo')} onClick={() => setPhoto(row)}><Evidence row={row} /></button>
+              <div><h2>{purposeName(row.purpose, i18n.language)}</h2><p className="muted">{dateOnly(row.attendance_date)}</p></div></div>
+            <div><Badge value={row.submission_type} /></div>
+            <dl className="stack"><div><dt>{t('outside_submitted_at')}</dt><dd>{outsideDateTime(row.submitted_at, i18n.language)}</dd></div>
+              <div><dt>{t('current_location')}</dt><dd className="outside-remarks">{coordinates(row)} · {row.accuracy_meters} m</dd></div>
+              {row.remarks && <div><dt>{t('remarks')}</dt><dd className="outside-remarks">{row.remarks}</dd></div>}
+            </dl><Link className="button button-plain" to={detail(row)}>{t('view_details')}</Link>
+          </article>)}
+        </div> : <EmptyState />}
         <Pagination data={query.data} onChange={setPage} /></QueryResult>
     </div>
     {photo && <Modal title={t('outside_evidence')} close={() => setPhoto(null)}><Evidence row={photo} admin={admin} enlarged /></Modal>}

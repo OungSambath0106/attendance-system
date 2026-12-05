@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, useOutletContext } from 'react-router-dom'
-import { Button, Field, Modal, QueryResult } from '../../components/common/UI'
+import { Button, EmptyState, Field, Modal, QueryResult } from '../../components/common/UI'
 import { useQuery } from '../../hooks/useQuery'
 import { dateOnly } from '../../utils/dateUtils'
 
@@ -71,6 +71,15 @@ export default function HolidayCalendar({ admin = false }) {
         </div>
       </QueryResult>
     </div>
+    {!admin && <section className="panel stack"><h2>{t('emp_upcoming_holidays')}</h2>
+      <QueryResult query={holidays}>
+        {(holidays.data || []).filter(row => row.holiday_date >= `${currentMonth}-${parts.day}`).length
+          ? <div className="emp-grid">{holidays.data.filter(row => row.holiday_date >= `${currentMonth}-${parts.day}`).map(row =>
+            <button className="panel emp-activity" key={row.id} type="button" aria-label={`${t('details')} · ${row.name}`} onClick={() => setSelectedHoliday(row)}>
+              <strong>{row.name}</strong><span>{dateOnly(row.holiday_date, branding?.date_format)} · {row.branch?.name || t(row.type)}</span>
+            </button>)}</div> : <EmptyState />}
+      </QueryResult>
+    </section>}
     {selectedHoliday && <Modal title={selectedHoliday.name} close={() => setSelectedHoliday(null)}>
       <dl className="stack">
         <div><dt>{t('holiday_date')}</dt><dd>{dateOnly(selectedHoliday.holiday_date, branding?.date_format)}</dd></div>

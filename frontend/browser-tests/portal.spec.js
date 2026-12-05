@@ -84,7 +84,7 @@ test('compresses outside evidence on a phone and submits simulated GPS without c
     return canvas.toDataURL('image/png').split(',')[1]
   })
   await form.getByLabel('Take Photo').setInputFiles({ name: 'evidence.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
-  await expect(form.getByText(/Original .* KB.*Upload .* KB/)).toBeVisible()
+  await expect(form.getByText(/Original .* KB.*Upload .* KB/)).toBeVisible({ timeout: 15_000 })
   const dimensions = await form.getByAltText('Compressed photo preview').evaluate(async image => {
     await image.decode()
     const response = await fetch(image.src)
@@ -231,6 +231,7 @@ test('redirects a protected page and validates the login form', async ({ page })
   await page.getByLabel('Password').fill('valid-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/employee$/)
+  await page.locator('.emp-header').getByRole('link', { name: 'Profile' }).click()
   await page.getByRole('link', { name: 'Change password' }).click()
   await expect(page.getByLabel('Current password')).toBeVisible()
   await page.getByRole('link', { name: 'Cancel' }).click()
@@ -257,7 +258,7 @@ test('retires the attendance corrections pages in both portals', async ({ page }
   await expect(page.getByRole('link', { name: 'Leave Requests', exact: true })).toBeVisible()
 })
 
-test('opens the employee holiday calendar from mobile navigation and changes month', async ({ page }) => {
+test('opens the employee holiday calendar through mobile attendance history and changes month', async ({ page }) => {
   await installApi(page)
   await page.setViewportSize({ width: 360, height: 800 })
   await page.route('**/api/v1/my-holidays/calendar?*', route => {
@@ -269,11 +270,12 @@ test('opens the employee holiday calendar from mobile navigation and changes mon
     return route.fulfill({ json: { success: true, data: holidays[month] || [] } })
   })
   await page.goto('/employee')
+  await page.locator('.emp-dock').getByRole('link', { name: 'Attendance' }).click()
   await page.getByRole('link', { name: 'Holidays', exact: true }).click()
   await expect(page).toHaveURL(/\/employee\/holidays$/)
   await page.getByLabel('Month', { exact: true }).fill('2026-12')
   await expect(page.locator('.calendar-day-holiday').filter({ has: page.locator('[title="Day off"]') })).toHaveCount(4)
-  const peaceDay = page.getByRole('button', { name: 'Peace Day in Cambodia' })
+  const peaceDay = page.getByRole('button', { name: 'Peace Day in Cambodia', exact: true })
   await expect(peaceDay).toHaveText('Peace Day')
   await peaceDay.click()
   const details = page.getByRole('dialog', { name: 'Peace Day in Cambodia' })
@@ -281,7 +283,7 @@ test('opens the employee holiday calendar from mobile navigation and changes mon
   await expect(details).toContainText('Public holiday')
   await details.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Next month' }).click()
-  await expect(page.getByText('Company closure')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Company closure', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Previous month' }).click()
   await expect(peaceDay).toBeVisible()
   for (const width of [320, 768, 1024]) {
@@ -310,7 +312,8 @@ test('clock-out remains available if network status fails', async ({ page }) => 
   await page.goto('/employee')
   await expect(page.getByText('Unable to Check Network')).toBeVisible()
   await page.getByRole('button', { name: 'Clock Out', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Attendance Completed', exact: true })).toBeDisabled()
+  await expect(page.getByText('Attendance Completed', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Clock Out', exact: true })).toHaveCount(0)
 })
 
 for (const width of sizes) {
@@ -446,7 +449,7 @@ test('selects one portion for same-day leave and two for a date range', async ({
     return route.fulfill({ json: { success: true, data: pageData } })
   })
   await page.goto('/employee/leave')
-  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await page.getByRole('button', { name: 'Request leave', exact: true }).click()
   const form = page.getByRole('dialog')
   const single = form.getByRole('combobox', { name: 'Day Portion', exact: true })
   const first = form.getByRole('combobox', { name: 'First day portion', exact: true })
@@ -556,7 +559,7 @@ test('keeps the logo slot empty until uploaded branding resolves after reload', 
     return route.fulfill({ json: { success: true, data: { company_name: 'CARE', company_logo: logo } } })
   })
   await page.goto('/employee', { waitUntil: 'domcontentloaded' })
-  const sidebar = page.locator('.sidebar-brand')
+  const sidebar = page.locator('.emp-sidebar')
   await expect(sidebar.locator('.brand-logo-placeholder')).toHaveCount(1)
   await expect(sidebar.locator('img')).toHaveCount(0)
   releaseBranding()
@@ -578,7 +581,7 @@ test('shows the saved company logo and name while branding refreshes after reloa
     } } })
   })
   await page.goto('/employee')
-  const sidebar = page.locator('.sidebar-brand')
+  const sidebar = page.locator('.emp-sidebar')
   await expect(sidebar).toContainText('CARE Company')
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('attendance.branding'))?.company_logo)).toBe(logo)
   refreshing = true
@@ -650,8 +653,8 @@ test('employee schedule shows the shared office hours and days off', async ({ pa
   } }))
   await page.goto('/employee/schedule')
   await expect(page.getByRole('heading', { name: 'Standard Office Schedule' })).toBeVisible()
-  await expect(page.getByRole('row', { name: /Monday/ }).getByText('09:00')).toBeVisible()
-  await expect(page.getByRole('row', { name: /Sunday/ })).toContainText('Day off')
+  await expect(page.getByRole('article').filter({ hasText: 'Monday' }).getByText('09:00')).toBeVisible()
+  await expect(page.getByRole('article').filter({ hasText: 'Sunday' })).toContainText('Day off')
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
 })
 

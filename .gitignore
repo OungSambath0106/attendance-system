@@ -9,6 +9,8 @@
 /.npm-cache/
 /backend/composer.offline.*
 /backend/storage/framework/cache/phpunit/
+/backend/storage/framework/cache/laravel-excel/
+/backend/storage/framework/testing/
 /backend/storage/app/private/
 /backend/bootstrap/cache/*.php
 /frontend/test-results/
