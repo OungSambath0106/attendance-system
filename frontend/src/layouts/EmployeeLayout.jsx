@@ -96,7 +96,7 @@ export default function EmployeeLayout() {
           {can(user, 'profile.self') && <Link className="emp-icon-link" to="/employee/profile" aria-label={t('profile')}>
             {employee?.avatar
               ? <img className="avatar" alt="" src={`/api/v1/employees/${employee.id}/avatar?v=${encodeURIComponent(employee.avatar.split('/').pop())}`} />
-              : <span className="avatar" aria-hidden="true">{user.name?.slice(0, 1)}</span>}
+              : <span className="avatar" aria-hidden="true">{(employee?.user?.name || user.name)?.slice(0, 1)}</span>}
           </Link>}
         </div>
       </header>

@@ -24,8 +24,7 @@ function RequestForm({ path, saved, close }) {
       try {
         const form = new FormData()
         const portions = multiDay ? values : { ...values, end_portion: values.start_portion }
-        Object.entries(portions).forEach(([key, value]) => { if (key !== 'attachment') form.append(key, value) })
-        if (values.attachment?.[0]) form.append('attachment', values.attachment[0])
+        Object.entries(portions).forEach(([key, value]) => form.append(key, value))
         await api.post(path, form)
         toast.success(t('saved')); saved()
       } catch (error) { setError('root', { message: errorText(error) }) }
@@ -39,7 +38,6 @@ function RequestForm({ path, saved, close }) {
         {multiDay && <Field label={t('end_portion')}>
           <select {...register('end_portion')}>{portionOptions}</select>
         </Field>}
-        <Field label={t('attachment')} type="file" accept="application/pdf,image/jpeg,image/png" {...register('attachment')} />
       </div>
       <Field label={t('reason')}><textarea required maxLength={4000} {...register('reason')} /></Field>
       {errors.root && <p className="error" role="alert">{errors.root.message}</p>}
@@ -179,7 +177,7 @@ export default function Requests({ admin = false }) {
           { key: 'range', label: t('date'), render: row => `${dateOnly(row.start_date)} – ${dateOnly(row.end_date)}` },
           { key: 'total_days', label: t('total_days') },
           { key: 'portions', label: t('day_portion'), render: row => `${t(row.start_portion)} / ${t(row.end_portion)}` },
-        { key: 'reason', label: t('reason') }, { key: 'review_note', label: t('review_note') },
+        { key: 'reason', label: t('reason') },
         { key: 'status', label: t('status'), render: row => <Badge value={row.status} /> },
         { key: 'actions', label: t('actions'), render: row => <div className="row-actions">
           <ActionIcon icon={Eye} label={t('details')} onClick={() => selectRequest(row.id)} />

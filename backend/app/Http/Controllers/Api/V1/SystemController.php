@@ -2,7 +2,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Models\{ActivityLog, Setting, User};
-use App\Services\AuditLogService;
+use App\Services\{AuditLogService, AuthService};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -52,7 +52,10 @@ class SystemController
 
     public function branding()
     {
-        return ['success' => true, 'data' => Setting::whereIn('key', ['company_name', 'company_logo', 'company_timezone', 'default_language', 'date_format', 'time_format'])->pluck('value', 'key')];
+        $branding = Setting::whereIn('key', ['company_name', 'company_logo', 'company_timezone', 'default_language', 'date_format', 'time_format'])
+            ->pluck('value', 'key')->put('app_name', config('app.name'));
+
+        return response()->json(['success' => true, 'data' => $branding], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function settings()
@@ -87,7 +90,7 @@ class SystemController
         if ($request->filled('action')) {
             $query->where('action', 'like', '%'.substr($request->string('action'), 0, 100).'%');
         }
-        return ['success' => true, 'data' => $query->latest('id')->paginate(20)];
+        return ['success' => true, 'data' => $query->latest('id')->paginate(10)];
     }
 
     public function permissions()
@@ -98,7 +101,7 @@ class SystemController
     public function roles(?int $id = null)
     {
         $query = Role::with('permissions')->where('guard_name', 'web');
-        return ['success' => true, 'data' => $id ? $query->findOrFail($id) : $query->orderBy('name')->paginate(20)];
+        return ['success' => true, 'data' => $id ? $query->findOrFail($id) : $query->orderBy('name')->paginate(10)];
     }
 
     public function saveRole(Request $request, AuditLogService $audit, ?int $id = null)
@@ -121,14 +124,17 @@ class SystemController
         return response()->json(['success' => true, 'data' => $role], $id ? 200 : 201);
     }
 
-    public function assignRoles(Request $request, AuditLogService $audit, int $id)
+    public function assignRoles(Request $request, AuditLogService $audit, AuthService $auth, int $id)
     {
         abort_unless($request->user()->hasRole('super_admin') && $request->user()->id !== $id, 403);
         $input = $request->validate(['roles' => 'required|array|min:1', 'roles.*' => ['required', 'string', Rule::exists('roles', 'name')->where('guard_name', 'web')]]);
-        return DB::transaction(function () use ($request, $audit, $id, $input) {
+        return DB::transaction(function () use ($request, $audit, $auth, $id, $input) {
             $user = User::lockForUpdate()->findOrFail($id);
             $previous = $user->getRoleNames()->all();
             $user->syncRoles($input['roles']);
+            if (array_diff($previous, $input['roles']) || array_diff($input['roles'], $previous)) {
+                $auth->revokeSessions($user);
+            }
             $audit->record($request, 'user.roles_changed', $user, ['roles' => $previous], ['roles' => $input['roles']]);
             return ['success' => true, 'data' => $user->getRoleNames()];
         });

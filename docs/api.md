@@ -5,10 +5,10 @@ All paths below use the `/api/v1` prefix. Before login, fetch `GET /sanctum/csrf
 | Method and path | Access and input |
 | --- | --- |
 | GET `/branding` | Public company presentation settings |
-| POST `/auth/login` | Public, email and password, 5 requests/minute |
-| POST `/auth/logout` | Authenticated, invalidates session |
+| POST `/auth/login` | Public, email, password and optional boolean `remember`, 5 requests/minute. Employee-only remembered sessions expire 30 days after login. |
+| POST `/auth/logout` | Authenticated, invalidates the current device session |
 | GET `/auth/me` | Authenticated identity, roles and permissions |
-| PUT `/auth/change-password` | Current password, password, password_confirmation |
+| PUT `/auth/change-password` | Current password, password, password_confirmation. Success revokes all sessions and requires a new sign-in. |
 | GET, PUT `/my-profile` | profile.self, PUT accepts phone |
 | GET `/my-schedule` | profile.self, seven weekdays of the read-only Standard Office Schedule |
 | GET `/attendance/today` | attendance.self, UTC server time, local date, schedule, attendance and eligibility |
@@ -18,6 +18,7 @@ All paths below use the `/api/v1` prefix. Before login, fetch `GET /sanctum/csrf
 | GET `/admin/dashboard` | dashboard.view |
 | GET, POST `/admin/employees`, GET, PUT `/admin/employees/{id}` | employees.manage, identity, employee_code, department_id, position_id, branch_id, joining_date, employment_type, status and password on create |
 | POST `/admin/employees/{id}/reset-password` | employees.manage, password and confirmation |
+| DELETE `/admin/employees/{id}/sessions` | super_admin, signs the selected employee out on all devices |
 | POST `/admin/employees/{id}/avatar` | employees.manage, multipart avatar |
 | GET `/employees/{id}/avatar` | Owner, employee manager or dashboard role |
 | GET, POST `/admin/{module}`, GET, PUT `/admin/{module}/{id}` | Corresponding .manage permission. Modules are departments, positions, branches, holidays and leave-types. Mutations use schema fields. |

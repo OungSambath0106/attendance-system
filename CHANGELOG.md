@@ -4,6 +4,7 @@ This project uses [Semantic Versioning](https://semver.org/). Use 2.0.1 for comp
 
 ## 2.0.1
 
+- Updated the responsive V2 sign-in page to display the company logo and name from Admin Settings, with fallbacks for missing branding.
 - Corrected employee layout, typography, colors and spacing to the written reference specification.
 - Restored the circular attendance action, compact dock, calendar-first history, guided Go Outside steps, and compact Leave and Profile pages.
 - See the [2.0.1 visual verification and screenshots](docs/versions/V2.0.1.md).

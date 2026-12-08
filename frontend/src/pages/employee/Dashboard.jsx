@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { newRequestId } from '../../utils/requestId'
-import { ArrowRight, CalendarClock, CheckCircle2, ChevronRight, Clock3, LogIn, LogOut, MapPin, RotateCw, Wifi, WifiOff } from 'lucide-react'
+import { CheckCircle2, ChevronRight, Clock3, LogIn, LogOut, MapPin, RotateCw, Wifi, WifiOff } from 'lucide-react'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
@@ -11,7 +11,7 @@ import { useQuery } from '../../hooks/useQuery'
 import { useNetworkStatus } from '../../hooks/useNetworkStatus'
 import { duration, formatTime } from '../../utils/dateUtils'
 import OutsideAttendanceForm, { purposeName } from '../../components/attendance/OutsideAttendanceForm'
-import { AttendanceActivity, AttendanceSummary, attendanceStatus, attendanceTime } from './attendanceViews'
+import { AttendanceSummary, attendanceStatus, attendanceTime } from './attendanceViews'
 import { useAuth } from '../../hooks/useAuth'
 import { can } from '../../components/layout/navigation'
 
@@ -70,7 +70,6 @@ export default function Dashboard() {
   }, [onApprovedLeave, refreshToday])
   const currentTime = useServerClock(today.data?.server_time)
   const network = useNetworkStatus(today.data?.can_clock_in)
-  const history = useQuery('/attendance/history')
   const month = today.data?.attendance_date?.slice(0, 7)
   const summary = useQuery(month ? '/attendance/summary' : null, { month })
   const [busy, setBusy] = useState(false)
@@ -82,7 +81,6 @@ export default function Dashboard() {
   const clockingOut = action.label === 'clock_out'
   const leaveBlocksClockIn = today.data?.on_approved_leave && action.label === 'clock_in'
   const record = today.data?.attendance
-  const schedule = today.data?.schedule
   const late = Number(record?.late_minutes ?? 0)
   const halfDay = today.data?.half_day_minutes
   const lateDuration = minutes => duration(minutes).replace(/ 0m$/, '')
@@ -101,7 +99,7 @@ export default function Dashboard() {
       await api.post(`/attendance/${path}`, { request_id: request.current.id })
       request.current = null
       toast.success(t(clockingOut ? 'clock_out_success' : 'clock_in_success'))
-      await Promise.all([today.refresh(), history.refresh(), summary.refresh()])
+      await Promise.all([today.refresh(), summary.refresh()])
     } catch (error) {
       if (error.response) request.current = null
       toast.error(errorText(error))
@@ -132,17 +130,17 @@ export default function Dashboard() {
     <section className="emp-welcome">
       {currentTime && <time dateTime={today.data.attendance_date}>{greetingDate}</time>}
       <h1>{t(hour == null ? 'home' : hour < 12 ? 'ref_morning' : hour < 18 ? 'ref_afternoon' : 'ref_evening')}</h1>
-      <p>{t('emp_welcome')}</p>
     </section>
     <div className="emp-home-hero">{today.loading ? <div className="emp-hero" role="status">
       <span>{t('loading')}</span><div className="emp-skeleton" aria-hidden="true" /><div className="emp-skeleton emp-skeleton-short" aria-hidden="true" />
     </div> : <QueryResult query={today}>
       {today.data && <section className="emp-hero">
         <div className="emp-hero-heading"><h2>{t('emp_today_attendance')}</h2><Badge value={status === 'currently_working' ? 'ref_working' : status} /></div>
-        <Clock time={currentTime} timezone={timezone} hour12={hour12} />
-        <div><span className="emp-hero-copy">{t('standard_office_schedule')}</span><p className="emp-hero-copy">{schedule?.scheduled_start_at ? `${time(schedule.scheduled_start_at)} – ${time(schedule.scheduled_end_at)}` : t('no_schedule')}</p></div>
-        {working != null && record?.clock_in_at && (record.clock_out_method !== 'automatic' || record.scheduled_end_at) &&
-          <p className="emp-hero-copy">{t(record.clock_out_method === 'automatic' ? 'provisional_working_minutes' : 'working_time')} · {duration(working)}</p>}
+        <div className="emp-clock-face">
+          <Clock time={currentTime} timezone={timezone} hour12={hour12} />
+          {working != null && record?.clock_in_at && (record.clock_out_method !== 'automatic' || record.scheduled_end_at) &&
+            <p className="emp-hero-copy">{t(record.clock_out_method === 'automatic' ? 'provisional_working_minutes' : 'working_time')} · {duration(working)}</p>}
+        </div>
         {status === 'attendance_completed' ? <div className="emp-action-ring emp-action-done"><span><CheckCircle2 size={24} />{t('ref_completed')}</span></div>
           : leaveBlocksClockIn ? <p className="emp-hero-copy">{t('clock_in_approved_leave')}</p>
           : !record?.clock_out_at && <div className={`emp-action-ring ${clockingOut ? 'emp-action-working' : ''}`}>
@@ -185,17 +183,11 @@ export default function Dashboard() {
       <section className="emp-home-month"><div className="page-heading"><h2>{t('ref_this_month')}</h2><Link to="/employee/history">{t('ref_view_history')}</Link></div>
         <QueryResult query={summary}><AttendanceSummary rows={summary.data} compact /></QueryResult>
       </section>
-      {can(user, 'profile.self') && <Link className="panel emp-outside-action emp-home-schedule" to="/employee/schedule">
-        <span className="emp-tile-icon"><CalendarClock size={20} /></span><span>{t('standard_office_schedule')}</span><ArrowRight size={18} />
-      </Link>}
-    <section className="emp-recent stack"><div className="page-heading"><h2>{t('recent_attendance')}</h2><Link to="/employee/history">{t('history')}</Link></div>
-      <QueryResult query={history}><AttendanceActivity rows={history.data?.data?.slice(0, 5)} /></QueryResult>
-    </section>
     {(outsideForm || outsideRequested && showOutside && !outsideDisabled) && <OutsideAttendanceForm employee={profile.data?.user?.name || user.name} serverTime={currentTime || today.data?.server_time}
       closed={closeOutside} saved={async outside => {
         closeOutside()
         setOutsideReceipt(outside?.id)
-        await Promise.all([today.refresh(), history.refresh(), summary.refresh()])
+        await Promise.all([today.refresh(), summary.refresh()])
       }} />}
   </div>
 }

@@ -11,7 +11,12 @@ class AuthController
     public function login(Request $request, AuthService $auth)
     {
         abort_unless($request->hasSession(), 419, 'Begin a same-origin session before signing in.');
-        $auth->login($request, $request->validate(['email' => 'required|email|max:191', 'password' => 'required|string|max:255']));
+        $input = $request->validate([
+            'email' => 'required|email|max:191',
+            'password' => 'required|string|max:255',
+            'remember' => 'sometimes|boolean',
+        ]);
+        $auth->login($request, ['email' => $input['email'], 'password' => $input['password']], $request->boolean('remember'));
         return $this->me($request);
     }
 
@@ -24,28 +29,28 @@ class AuthController
     public function me(Request $request)
     {
         $user = $request->user();
-        return ['success' => true, 'data' => [
+        return response()->json(['success' => true, 'data' => [
             ...$user->only('id', 'name', 'email'),
             'roles' => $user->getRoleNames(),
             'permissions' => $user->getAllPermissions()->pluck('name'),
-        ]];
+        ]])->header('Cache-Control', 'no-store');
     }
 
-    public function password(Request $request)
+    public function password(Request $request, AuthService $auth)
     {
         $input = $request->validate([
             'current_password' => 'required|current_password:web',
             'password' => ['required', 'confirmed', 'different:current_password', Password::min(8)],
         ]);
-        DB::transaction(function () use ($request, $input) {
-            $request->user()->update(['password' => $input['password']]);
-            DB::table('sessions')->where('user_id', $request->user()->id)
-                ->where('id', '<>', $request->session()->getId())->delete();
+        DB::transaction(function () use ($request, $input, $auth) {
+            $user = $request->user()->newQuery()->lockForUpdate()->findOrFail($request->user()->id);
+            if (!hash_equals($request->user()->getAuthPassword(), $user->getAuthPassword())) {
+                abort(401, 'Your session has expired.');
+            }
+            $user->update(['password' => $input['password']]);
+            $auth->revokeSessions($user);
         });
-        $guard = \Illuminate\Support\Facades\Auth::guard('web');
-        $guard->setUser($request->user());
-        $request->session()->put('password_hash_web', $guard->hashPasswordForCookie($request->user()->getAuthPassword()));
-        $request->session()->regenerate(true);
-        return $this->me($request);
+        $auth->logout($request);
+        return ['success' => true, 'data' => null];
     }
 }

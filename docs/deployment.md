@@ -5,6 +5,8 @@ Serve the SPA and Laravel API from one HTTPS origin. Route `/api/*` and `/sanctu
 1. Configure a private MySQL server and application database account. Back up any existing data before migrations.
 2. Build with `npm ci` once a lockfile is available, or `npm install` for the first verified resolution. Run `npm run build` in `frontend`.
 3. Run `composer install --no-dev --optimize-autoloader` in `backend`. Configure `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://your-attendance-host`, `SESSION_DRIVER=database`, `SESSION_SECURE_COOKIE=true`, `SESSION_SAME_SITE=lax` and `SANCTUM_STATEFUL_DOMAINS=your-attendance-host`. Leave `SESSION_DOMAIN` unset for a host-only cookie on one origin.
+
+   V2 retains database sessions for up to 30 days. Employee-only accounts can opt in to a cookie that expires 30 days after sign-in. All other sessions use browser-session cookies and expire after 120 minutes of inactivity. This release requires users with older sessions to sign in once. Rebuild Laravel's configuration cache after deploying.
 4. Set a persistent `APP_KEY`, migrate with `php artisan migrate --seed --force`, and run `php artisan attendance:setup-admin`. Cache configuration and routes after setting environment variables. Restrict writable paths to Laravel storage and bootstrap cache.
 5. Run `php artisan schedule:run` every minute. On Windows use Task Scheduler with the project’s backend as the working directory. Laravel automatically closes eligible open attendance at midnight in Asia/Phnom_Penh, with a recovery check every minute.
 6. Verify login, sign-out, first-login password change, account permissions, clock-in from the office, clock-in denial from an external connection, clock-out over mobile data and Excel export before go-live.

@@ -54,7 +54,7 @@ function AttendanceDetails({ row }) {
       <h2>{employee?.user?.name}</h2>
     </div>
     <dl className="form-grid">{Object.entries(fields).map(([key, value]) => <div key={key}><dt>{t(key)}</dt><dd>{value ?? '—'}</dd></div>)}</dl>
-    {row.events && <DataTable rows={row.events} columns={['event_type', 'event_at', 'ip_address', 'matched_network_snapshot'].map(key => ({ key, label: t(key) }))} />}
+    {row.events && <DataTable rows={row.events} paginate columns={['event_type', 'event_at', 'ip_address', 'matched_network_snapshot'].map(key => ({ key, label: t(key) }))} />}
   </div>
 }
 
@@ -118,9 +118,11 @@ export default function AttendanceList({ admin = false, reporting = false }) {
   const { user } = useAuth()
   const { employeeId } = useParams()
   const [searchParams] = useSearchParams()
+  const clockOutOptions = admin && !reporting ? clockOutFilters.filter(value => value !== 'historical_missing') : clockOutFilters
   const [page, setPage] = useState(1)
   const [filters, setFilters] = useState(() => Object.fromEntries(['start_date', 'end_date', 'clock_out_filter']
-    .filter(key => searchParams.has(key)).map(key => [key, searchParams.get(key)])))
+    .filter(key => searchParams.has(key) && (key !== 'clock_out_filter' || clockOutOptions.includes(searchParams.get(key))))
+    .map(key => [key, searchParams.get(key)])))
   const [report, setReport] = useState('monthly')
   const [selection, select] = useState(null)
   const [printing, setPrinting] = useState(false)
@@ -185,7 +187,7 @@ export default function AttendanceList({ admin = false, reporting = false }) {
           change={value => filter(field.key, value)} disabled={!!lockedEmployee} includeInactive />
       })}
       <Field label={t('clock_out_filter')}><select value={filters.clock_out_filter || ''} onChange={event => filter('clock_out_filter', event.target.value)}>
-        <option value="">{t('all_attendance')}</option>{clockOutFilters.map(value => <option key={value} value={value}>{t(clockOutLabels[value] || value)}</option>)}
+        <option value="">{t('all_attendance')}</option>{clockOutOptions.map(value => <option key={value} value={value}>{t(clockOutLabels[value] || value)}</option>)}
       </select></Field>
       <Field label={t('clock_in_method')}><select value={filters.clock_in_method || ''} onChange={event => filter('clock_in_method', event.target.value)}>
         <option value="">{t('all_clock_in_methods')}</option>{['office', 'outside'].map(value => <option key={value} value={value}>{t(value)}</option>)}

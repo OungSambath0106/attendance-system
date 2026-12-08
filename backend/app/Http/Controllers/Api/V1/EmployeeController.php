@@ -2,7 +2,8 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Models\{Employee, Position, User};
-use App\Services\{AttendanceService, AuditLogService};
+use App\Services\{AttendanceService, AuditLogService, AuthService};
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,7 @@ class EmployeeController
                 $query->where($field, $request->string($field)->toString());
             }
         }
-        return ['success' => true, 'data' => $query->latest('id')->paginate(20)];
+        return ['success' => true, 'data' => $query->latest('id')->paginate(10)];
     }
 
     public function show(int $id)
@@ -34,7 +35,7 @@ class EmployeeController
         return ['success' => true, 'data' => Employee::with(self::RELATIONS)->findOrFail($id)];
     }
 
-    public function save(Request $request, AuditLogService $audit, ?int $id = null)
+    public function save(Request $request, AuditLogService $audit, AuthService $auth, ?int $id = null)
     {
         $existing = $id ? Employee::findOrFail($id) : null;
         if ($existing) {
@@ -51,7 +52,7 @@ class EmployeeController
             'employment_end_date' => 'nullable|date_format:Y-m-d|after_or_equal:joining_date|required_if:status,resigned',
             'employment_type' => 'required|in:full_time,part_time,intern,contract', 'status' => 'required|in:active,inactive,resigned',
         ]);
-        $employee = DB::transaction(function () use ($request, $audit, $existing, $data) {
+        $employee = DB::transaction(function () use ($request, $audit, $auth, $existing, $data) {
             $employee = $existing ? Employee::lockForUpdate()->findOrFail($existing->id) : new Employee;
             $position = Position::lockForUpdate()->findOrFail($data['position_id']);
             if ($position->department_id !== (int) $data['department_id']) {
@@ -67,8 +68,8 @@ class EmployeeController
             if (!$existing) {
                 $user->assignRole('employee');
             }
-            if (!$user->is_active) {
-                DB::table('sessions')->where('user_id', $user->id)->delete();
+            if ($existing && (!$user->is_active || $user->wasChanged('password'))) {
+                $auth->revokeSessions($user);
             }
             $employee->fill([...Arr::except($data, ['name', 'email', 'password']), 'user_id' => $user->id])->save();
             $audit->record($request, $existing ? 'employee.updated' : 'employee.created', $employee, $old);
@@ -77,17 +78,30 @@ class EmployeeController
         return response()->json(['success' => true, 'data' => $employee], $id ? 200 : 201);
     }
 
-    public function resetPassword(Request $request, AuditLogService $audit, int $id)
+    public function resetPassword(Request $request, AuditLogService $audit, AuthService $auth, int $id)
     {
         $input = $request->validate(['password' => 'required|string|min:8|max:72|confirmed']);
-        return DB::transaction(function () use ($request, $audit, $id, $input) {
+        return DB::transaction(function () use ($request, $audit, $auth, $id, $input) {
             $employee = Employee::lockForUpdate()->findOrFail($id);
             $user = User::lockForUpdate()->findOrFail($employee->user_id);
             $this->authorizeChange($request, $user);
             abort_if($request->user()->is($user), 403);
             $user->update(['password' => $input['password']]);
-            DB::table('sessions')->where('user_id', $user->id)->delete();
+            $auth->revokeSessions($user);
             $audit->record($request, 'employee.password_reset', $employee);
+            return ['success' => true, 'data' => null];
+        });
+    }
+
+    public function revokeSessions(Request $request, AuditLogService $audit, AuthService $auth, int $id)
+    {
+        abort_unless($request->user()->hasRole('super_admin'), 403);
+        return DB::transaction(function () use ($request, $audit, $auth, $id) {
+            $employee = Employee::lockForUpdate()->findOrFail($id);
+            $user = User::lockForUpdate()->findOrFail($employee->user_id);
+            abort_if($request->user()->is($user), 403);
+            $auth->revokeSessions($user);
+            $audit->record($request, 'employee.sessions_revoked', $employee);
             return ['success' => true, 'data' => null];
         });
     }
@@ -151,9 +165,33 @@ class EmployeeController
         return ['success' => true, 'data' => $request->user()->employee()->with(self::RELATIONS)->firstOrFail()];
     }
 
-    public function updateProfile(Request $request, AttendanceService $attendance)
+    public function updateProfile(Request $request, AttendanceService $attendance, AuditLogService $audit)
     {
-        $attendance->employee($request)->update($request->validate(['phone' => 'nullable|string|max:30']));
+        $employee = $attendance->employee($request);
+        $user = $request->user();
+        $data = $request->validate([
+            'name' => 'sometimes|required|string|max:150',
+            'email' => ['sometimes', 'required', 'email', 'max:191', Rule::unique('users')->ignore($user->id)],
+            'phone' => 'nullable|string|max:30',
+        ]);
+
+        try {
+            DB::transaction(function () use ($request, $employee, $user, $data, $audit) {
+                $old = [...$user->only('name', 'email'), 'phone' => $employee->phone];
+                $user->fill(Arr::only($data, ['name', 'email']));
+                if ($user->isDirty('email')) {
+                    $user->email_verified_at = null;
+                }
+                $user->save();
+                $employee->update(Arr::only($data, ['phone']));
+                if ($user->wasChanged(['name', 'email']) || $employee->wasChanged('phone')) {
+                    $audit->record($request, 'employee.profile_updated', $employee, $old, $user->only('name', 'email'));
+                }
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['email' => [__('validation.unique', ['attribute' => 'email'])]]);
+        }
+
         return $this->profile($request);
     }
 

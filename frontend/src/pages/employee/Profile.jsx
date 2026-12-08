@@ -54,12 +54,12 @@ export default function Profile() {
     const data = Object.fromEntries(new FormData(event.currentTarget))
     try {
       await api.put('/my-profile', data)
-      profile.refresh()
+      await profile.refresh({ background: true })
       setEditing(false)
       toast.success(t('saved'))
     } catch (error) { toast.error(errorText(error)) } finally { setBusy(false) }
   }
-  return <section className="stack"><h1>{t('ref_profile')}</h1><QueryResult query={profile}>{profile.data && <section className="panel">
+  return <section className="stack emp-profile"><h1>{t('ref_profile')}</h1><QueryResult query={profile}>{profile.data && <section className="panel">
     <div className="profile-identity">
       <button className="profile-photo-button" type="button" aria-label={t('change_profile_photo')}
         title={t('change_profile_photo')} aria-busy={uploading} disabled={uploading}
@@ -70,9 +70,10 @@ export default function Profile() {
         <span className="profile-photo-camera" aria-hidden="true"><Camera size={16} /></span>
       </button>
       <input ref={photoInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadPhoto} hidden />
-      <h2>{profile.data.user.name}</h2>
+      <div className="emp-profile-details"><h2>{profile.data.user.name}</h2>
       <p>{profile.data.position?.name}</p>
       <p className="muted">{[profile.data.employee_code, profile.data.department?.name, profile.data.branch?.name].filter(Boolean).join(' · ')}</p>
+      </div>
     </div>
   </section>}</QueryResult>
     <section className="panel emp-profile-menu">
@@ -87,8 +88,10 @@ export default function Profile() {
     </section>
     <Button variant="plain" onClick={signOut}><LogOut size={18} />{t('logout')}</Button>
     {editing && profile.data && <Modal title={t('emp_personal_information')} close={() => setEditing(false)}>
-      <form className="stack" onSubmit={submit}><p>{profile.data.user.email}</p>
-        <Field label={t('phone')} name="phone" type="tel" maxLength={30} defaultValue={profile.data.phone ?? ''} />
+      <form className="stack" onSubmit={submit}>
+        <Field label={t('name')} name="name" autoComplete="name" maxLength={150} defaultValue={profile.data.user.name} required />
+        <Field label={t('email')} name="email" type="email" autoComplete="email" maxLength={191} defaultValue={profile.data.user.email} required />
+        <Field label={t('phone')} name="phone" type="tel" autoComplete="tel" maxLength={30} defaultValue={profile.data.phone ?? ''} />
         <Button type="submit" disabled={busy}>{t('save')}</Button>
       </form>
     </Modal>}

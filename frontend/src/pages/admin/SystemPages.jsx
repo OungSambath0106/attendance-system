@@ -16,7 +16,7 @@ export function Permissions() {
   const { t } = useTranslation()
   const query = useQuery('/admin/permissions')
   return <section className="stack"><h1>{t('permissions')}</h1><div className="panel"><QueryResult query={query}>
-    <DataTable rows={query.data} columns={[{ key: 'name', label: t('name') }]} />
+    <DataTable rows={query.data} paginate columns={[{ key: 'name', label: t('name') }]} />
   </QueryResult></div></section>
 }
 

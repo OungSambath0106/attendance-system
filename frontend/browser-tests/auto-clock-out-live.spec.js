@@ -13,9 +13,9 @@ test('reviews an automatic clock-out through the live MySQL attendance app', asy
     await page.route('https://fonts.googleapis.com/**', route => route.abort())
     await page.goto(`${base}/login`)
     await page.getByLabel('Email').fill(email)
-    await page.getByLabel('Password').fill(fixture.password)
+    await page.getByLabel('Password', { exact: true }).fill(fixture.password)
     const response = page.waitForResponse(r => r.url().endsWith('/auth/login'))
-    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByRole('button', { name: 'Login', exact: true }).click()
     expect((await response).status()).toBe(200)
   }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Inbox, LoaderCircle, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { errorText } from '../../api/axios'
@@ -39,10 +39,16 @@ export function Modal({ title, close, children }) {
   </dialog>
 }
 
-export function DataTable({ columns, rows }) {
+export function DataTable({ columns, rows, paginate = false }) {
+  const [page, setPage] = useState(1)
   if (!rows?.length) return <EmptyState />
-  return <div className="table-scroll"><table><thead><tr>{columns.map(column => <th key={column.key} scope="col">{column.label}</th>)}</tr></thead>
-    <tbody>{rows.map((row, index) => <tr key={row.id ?? row.employee_id ?? index}>{columns.map(column => <td key={column.key}>{column.render ? column.render(row) : String(row[column.key] ?? '—')}</td>)}</tr>)}</tbody></table></div>
+  const lastPage = Math.ceil(rows.length / 10)
+  const currentPage = Math.min(page, lastPage)
+  const visibleRows = paginate ? rows.slice((currentPage - 1) * 10, currentPage * 10) : rows
+  return <><div className="table-scroll"><table><thead><tr>{columns.map(column => <th key={column.key} scope="col">{column.label}</th>)}</tr></thead>
+    <tbody>{visibleRows.map((row, index) => <tr key={row.id ?? row.employee_id ?? index}>{columns.map(column => <td key={column.key}>{column.render ? column.render(row) : String(row[column.key] ?? '—')}</td>)}</tr>)}</tbody></table></div>
+    {paginate && <Pagination data={{ current_page: currentPage, last_page: lastPage }} onChange={setPage} />}
+  </>
 }
 
 export function Pagination({ data, onChange }) {

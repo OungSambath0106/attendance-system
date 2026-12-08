@@ -15,8 +15,8 @@ class ReportController
     {
         $report = $request->route('report');
         [$query, $start, $end] = $reports->query($request, $report, $request->route('id') ? (int) $request->route('id') : null);
-        $data = $report === 'monthly' ? $reports->monthly($query)->paginate(20)
-            : ReportService::withOutsideCounts($query)->with(ReportService::RELATIONS)->latest('attendance_date')->latest('id')->paginate(20);
+        $data = $report === 'monthly' ? $reports->monthly($query)->paginate(10)
+            : ReportService::withOutsideCounts($query)->with(ReportService::RELATIONS)->latest('attendance_date')->latest('id')->paginate(10);
         return ['success' => true, 'data' => $data, 'period' => [$start, $end]];
     }
 
