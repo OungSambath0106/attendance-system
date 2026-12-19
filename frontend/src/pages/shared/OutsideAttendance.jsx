@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Download, Eye, Image, MapPin } from 'lucide-react'
+import { Download, Eye, MapPin } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, errorText } from '../../api/axios'
 import { useAuth } from '../../hooks/useAuth'
@@ -112,14 +112,9 @@ export default function OutsideAttendance({ admin = false }) {
     { key: 'submission_type', label: t('outside_submission_type'), render: row => <Badge value={row.submission_type} /> },
     { key: 'photo', label: t('outside_evidence'), render: row => <button type="button" className="outside-evidence-button"
       aria-label={t('outside_view_photo')} onClick={() => setPhoto(row)}><Evidence row={row} admin={admin} /></button> },
-    { key: 'location', label: t('current_location'), render: coordinates },
     ...(!admin ? [{ key: 'remarks', label: t('remarks') }] : []),
     { key: 'actions', label: t('actions'), render: row => <div className="row-actions">
       <ActionIcon icon={Eye} label={t('view_details')} to={detail(row)} />
-      <ActionIcon icon={Image} label={t('outside_view_photo')} onClick={() => setPhoto(row)} />
-      {admin && <a className="button button-plain" href={mapsFor(row)} target="_blank" rel="noopener noreferrer" aria-label={t('view_location')}>
-        <MapPin size={18} />
-      </a>}
     </div> },
   ]
   return <section className="stack">

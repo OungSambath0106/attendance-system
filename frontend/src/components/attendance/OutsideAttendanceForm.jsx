@@ -50,6 +50,8 @@ function OutsideFields({ purposes, limits, employee, serverTime, closed, saved, 
   const purpose = purposes.find(row => String(row.id) === purposeId)
   const maximumBytes = Math.min(500, limits.max_photo_kb) * 1024
 
+  useEffect(() => { gps.capture() }, [gps.capture])
+
   useEffect(() => {
     if (!photo) { setPreview(null); return }
     const url = URL.createObjectURL(photo.compressed)
@@ -61,7 +63,6 @@ function OutsideFields({ purposes, limits, employee, serverTime, closed, saved, 
     setPhoto(null)
     setPhotoError(null)
     setCompressing(true)
-    gps.capture()
     try {
       const compressed = await compressOutsidePhoto(file, maximumBytes)
       setPhoto({ compressed, originalSize: file.size })
@@ -114,14 +115,13 @@ function OutsideFields({ purposes, limits, employee, serverTime, closed, saved, 
       <Button variant="plain" disabled={busy} onClick={() => setPhoto(null)}>{t('outside_remove_photo')}</Button>
     </div>}</fieldset>
     <fieldset className="emp-step stack"><legend><small>{t('ref_step', { number: '03' })}</small> {t('current_location')}</legend>
-      <Button variant="plain" disabled={busy || gps.loading} onClick={gps.capture}><MapPin size={16} />{t(gps.location || gps.error ? 'outside_retry_location' : 'capture_location')}</Button>
       {gps.loading && <p role="status">{t('outside_locating')}</p>}
-      {gps.error && <p className="error" role="alert">{t(gps.error, { meters: limits.max_accuracy_meters })}</p>}
+      {gps.error && <><p className="error" role="alert">{t(gps.error)}</p>
+        <Button variant="plain" disabled={busy || gps.loading} onClick={gps.capture}><MapPin size={16} />{t('outside_retry_location')}</Button></>}
       {!gps.location && !gps.error && !gps.loading && <p className="muted">{t('emp_location_waiting')}</p>}
       {gps.location && <><p role="status">{t('emp_location_captured')}</p><dl className="form-grid">
         <div><dt>{t('latitude')}</dt><dd>{gps.location.latitude.toFixed(7)}</dd></div>
         <div><dt>{t('longitude')}</dt><dd>{gps.location.longitude.toFixed(7)}</dd></div>
-        <div><dt>{t('accuracy_meters')}</dt><dd>{gps.location.accuracy_meters.toFixed(1)} m</dd></div>
       </dl></>}
     </fieldset>
     <Field label={t('remarks')}><textarea maxLength={1000} required={purpose?.requires_remarks}

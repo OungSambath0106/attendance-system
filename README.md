@@ -158,4 +158,4 @@ Eligible employees can select **Go Outside** to start the daily attendance recor
 
 The browser previews a JPEG or WebP upload of up to 500 KB and 1600 pixels per side. Authorized HR and Super Admin users receive a **Go Outside** notification linking to the exact submission. Employees can review their own outside history. The admin portal includes filters, summary counts, protected evidence and a separate Excel export. Super Admins can maintain English and Khmer work purposes.
 
-See the [API](docs/api.md#outside-attendance), [database changes](docs/database.md#outside-attendance), [mobile HTTPS setup](docs/installation.md#test-outside-attendance-on-a-phone) and [cPanel deployment requirements](docs/deployment.md#outside-attendance-on-cpanel).
+See the [API](docs/api.md#outside-attendance), [database changes](docs/database.md#outside-attendance), [mobile HTTPS setup](docs/installation.md#test-outside-attendance-on-a-phone) and [cPanel deployment guide](docs/deployment.md).

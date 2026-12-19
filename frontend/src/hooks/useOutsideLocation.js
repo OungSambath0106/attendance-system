@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 export function useOutsideLocation(limits) {
   const [location, setLocation] = useState(null)
@@ -6,7 +6,7 @@ export function useOutsideLocation(limits) {
   const [loading, setLoading] = useState(false)
   const pending = useRef(null)
 
-  function capture() {
+  const capture = useCallback(() => {
     if (pending.current) return pending.current
     setLocation(null)
     setError(null)
@@ -22,9 +22,6 @@ export function useOutsideLocation(limits) {
             Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0) {
           setError('outside_gps_unavailable')
           resolve(null)
-        } else if (accuracy > limits.max_accuracy_meters) {
-          setError('outside_gps_accuracy')
-          resolve(null)
         } else {
           const value = { latitude, longitude, accuracy_meters: accuracy, location_captured_at: new Date(timestamp).toISOString() }
           setLocation(value)
@@ -39,13 +36,13 @@ export function useOutsideLocation(limits) {
       pending.current = null
     })
     return pending.current
-  }
+  }, [limits])
 
-  function fresh() {
+  const fresh = useCallback(() => {
     const maxAge = Math.max(0, limits.max_location_age_seconds - 5) * 1000
     return location && Date.now() - Date.parse(location.location_captured_at) < maxAge
       ? Promise.resolve(location) : capture()
-  }
+  }, [capture, limits.max_location_age_seconds, location])
 
   return { location, capture, fresh, loading, error }
 }

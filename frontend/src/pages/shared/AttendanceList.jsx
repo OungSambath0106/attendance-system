@@ -80,7 +80,7 @@ export function AttendanceTable({ rows, admin, monthly, inspect, showStatus = tr
     },
   }))] : [
     ...(admin ? employee : []),
-    { key: 'attendance_date', label: t('date'), render: row => dateOnly(row.attendance_date, branding?.date_format) },
+    { key: 'attendance_date', label: t('attendance_date'), render: row => dateOnly(row.attendance_date, branding?.date_format) },
     { key: 'shift', label: t('schedule'), render: row => row.scheduled_start_at ? `${showTime(row.scheduled_start_at, row.timezone)} – ${showTime(row.scheduled_end_at, row.timezone)}` : '—' },
     { key: 'clock_in_at', label: t('clock_in'), render: row => showTime(row.clock_in_at, row.timezone) },
     { key: 'clock_in_method', label: t('clock_in_method'), render: row => row.clock_in_method ? t(row.clock_in_method) : '—' },

@@ -221,9 +221,9 @@
 .emp-outside-form .emp-step { border: 0; background: var(--canvas); padding: 12px; }
 .emp-outside-form .emp-step legend { color: var(--ink); font-size: 14px; }
 .emp-outside-form .emp-step legend small { color: var(--blue-text); text-transform: uppercase; font-weight: 700; margin-inline-end: 4px; }
-.emp-outside-form .emp-camera { text-align: center; }
-.emp-outside-form .emp-camera > .emp-inline { flex-direction: column; justify-content: center; }
-.emp-outside-form .emp-camera .emp-tile-icon { border-radius: 50%; }
+.emp-outside-form .emp-camera { text-align: center; border: 0; padding: 0; }
+.emp-outside-form .outside-camera-open { width: 100%; min-height: 52px; justify-content: center; gap: .6rem; border-radius: 14px; }
+.emp-outside-form .emp-camera video { width: 100%; max-height: 360px; object-fit: cover; border-radius: 14px; background: #111827; }
 .emp-outside-form .modal-actions .button-primary { flex: 1; }
 .emp-profile-menu > button:last-child > span { margin-inline-start: auto; }
 .emp-shell .emp-profile-menu > a svg:first-child { margin-inline-start: 0; }
