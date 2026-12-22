@@ -12,9 +12,13 @@ class DashboardController
     {
         $now = CarbonImmutable::now('UTC');
         $date = $now->setTimezone(Setting::where('key', 'company_timezone')->value('value') ?? config('attendance.timezone'))->toDateString();
+        [$period, $start, $end] = $reports->query($request, 'daily');
+        $recordedAbsences = fn ($query) => $query->where('status', 'absent')->whereNotExists(fn ($holidays) =>
+            $holidays->selectRaw('1')->from('holidays')->whereColumn('holidays.holiday_date', 'attendances.attendance_date')
+                ->where(fn ($branch) => $branch->whereNull('holidays.branch_id')->orWhereColumn('holidays.branch_id', 'attendances.branch_id')));
         $cards = [
             'active_employees' => 0, 'scheduled' => 0, 'present' => 0, 'working' => 0, 'clocked_out' => 0,
-            'late' => 0, 'absent' => 0, 'on_leave' => 0, 'not_clocked_in' => 0, 'missing_clock_out' => 0,
+            'late' => 0, 'absent' => $recordedAbsences(clone $period)->count(), 'on_leave' => 0, 'not_clocked_in' => 0, 'missing_clock_out' => 0,
             'pending_leave' => LeaveRequest::where('status', 'pending')->count(),
         ];
         $first = $now->subDays(2)->toDateString();
@@ -25,24 +29,24 @@ class DashboardController
             'attendances' => fn ($query) => $query->whereBetween('attendance_date', [$first, $last]),
             'leaveRequests' => fn ($query) => $query->with('dateCancellations')->where('status', 'approved')->where('start_date', '<=', $last)->where('end_date', '>=', $first),
         ]);
-        $employees->chunkById(100, function ($employees) use (&$cards, $officeSchedule, $now, $holidays) {
+        $employees->chunkById(100, function ($employees) use (&$cards, $officeSchedule, $now, $holidays, $start, $end) {
             foreach ($employees as $employee) {
                 $cards['active_employees']++;
                 $schedule = $officeSchedule->current($employee, $now);
                 $day = $schedule['attendance_date'] ?? $now->setTimezone($employee->branch->timezone)->toDateString();
                 $record = $employee->attendances->firstWhere('attendance_date', $day);
                 $holiday = $holidays->get($day)?->contains(fn ($item) => !$item->branch_id || $item->branch_id === $employee->branch_id) ?? false;
-                $eligible = $schedule && $employee->branch->is_active && $officeSchedule->eligible($employee, $schedule, $holiday);
-                $cards['scheduled'] += (int) $eligible;
+                $eligible = $schedule && $employee->branch->is_active ? $officeSchedule->eligible($employee, $schedule, $holiday) : null;
+                $endedWithoutAttendance = !$record && $eligible && $schedule['scheduled_end_at']->lte($now);
+                $cards['scheduled'] += (int) (bool) $eligible;
                 $cards['present'] += (int) (bool) $record?->clock_in_at;
                 $cards['working'] += (int) ($record?->clock_in_at && !$record->clock_out_at && !$record->missing_clock_out);
                 $cards['late'] += (int) ($record?->late_minutes > 0);
-                $cards['absent'] += (int) (!$holiday && $record?->status === 'absent');
-                $cards['not_clocked_in'] += (int) ($eligible && !$record?->clock_in_at && $record?->status !== 'absent');
+                $cards['absent'] += (int) ($endedWithoutAttendance && $day >= $start && $day <= $end);
+                $cards['not_clocked_in'] += (int) ($eligible && !$endedWithoutAttendance && !$record?->clock_in_at && $record?->status !== 'absent');
                 $cards['on_leave'] += (int) (bool) $officeSchedule->approvedLeave($employee, $day);
             }
         });
-        [$period, $start, $end] = $reports->query($request, 'daily');
         $cards['clocked_out'] = (clone $period)->where('clock_out_method', 'manual')->count();
         $cards['outside_attendance_count'] = (clone $period)->where('clock_in_method', 'outside')->count();
         $cards['outside_visit_count'] = \App\Models\OutsideAttendance::where('submission_type', 'outside_visit')
@@ -63,8 +67,9 @@ class DashboardController
             ->select("$table.name")->selectRaw("count(*) as total, sum(clock_in_at is not null) as present")->groupBy("$table.name")->get();
         $recent = Attendance::whereNotNull('clock_in_at')->with(ReportService::RELATIONS)
             ->withExists(['attendanceLogs as network_verified' => fn ($query) => $query->where('network_verified', true)])
-            ->latest('clock_in_at')->limit(10)->get();
-        return ['success' => true, 'data' => ['cards' => $cards, 'clock_out_period' => [$start, $end], 'trend' => $trend, 'recent' => $recent,
+            ->latest('clock_in_at')->latest('id')->paginate(10, ['*'], 'recent_page');
+        return ['success' => true, 'data' => ['cards' => $cards, 'clock_out_period' => [$start, $end], 'trend' => $trend, 'recent' => $recent->items(),
+            'recent_pagination' => ['current_page' => $recent->currentPage(), 'last_page' => $recent->lastPage()],
             'departments' => $breakdown('employees.department_id', 'departments'), 'branches' => $breakdown('attendances.branch_id', 'branches')]];
     }
 }

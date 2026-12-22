@@ -1,32 +1,128 @@
-# Production deployment
+﻿# cPanel deployment
 
-Serve the SPA and Laravel API from one HTTPS origin. Route `/api/*` and `/sanctum/*` to the Laravel front controller in `backend/public`. Serve the frontend `dist` directory for static files and fall back to its `index.html` for browser routes. Keep the Laravel project root, environment file and private storage outside public web roots.
+This project can be uploaded as a cPanel-ready folder. Build the React SPA on your Windows/Laragon computer; cPanel only needs PHP and MySQL. The package keeps the Laravel application and its `.env` outside the public web directory. Apache serves the SPA and forwards API, Sanctum and health requests to Laravel from the same HTTPS origin.
 
-1. Configure a private MySQL server and application database account. Back up any existing data before migrations.
-2. Build with `npm ci` once a lockfile is available, or `npm install` for the first verified resolution. Run `npm run build` in `frontend`.
-3. Run `composer install --no-dev --optimize-autoloader` in `backend`. Configure `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://your-attendance-host`, `SESSION_DRIVER=database`, `SESSION_SECURE_COOKIE=true`, `SESSION_SAME_SITE=lax` and `SANCTUM_STATEFUL_DOMAINS=your-attendance-host`. Leave `SESSION_DOMAIN` unset for a host-only cookie on one origin.
-4. Set a persistent `APP_KEY`, migrate with `php artisan migrate --seed --force`, and run `php artisan attendance:setup-admin`. Cache configuration and routes after setting environment variables. Restrict writable paths to Laravel storage and bootstrap cache.
-5. Run `php artisan schedule:run` every minute. On Windows use Task Scheduler with the project’s backend as the working directory. Laravel automatically closes eligible open attendance at midnight in Asia/Phnom_Penh, with a recovery check every minute.
-6. Verify login, sign-out, first-login password change, account permissions, clock-in from the office, clock-in denial from an external connection, clock-out over mobile data and Excel export before go-live.
+## 1. Check hosting before uploading
 
-## Reverse proxies and request IP
+Ask the hosting provider to confirm:
 
-When Laravel receives requests directly, leave `ATTENDANCE_TRUSTED_PROXIES` empty. If it sits behind a reverse proxy, configure the proxy IPs or narrowly scoped CIDRs in a comma-separated list. Restrict origin traffic to those proxies at the firewall. Have the ingress replace incoming forwarding headers with authoritative values. For Cloudflare, restrict direct origin access and configure the actual proxy chain so Laravel receives an authoritative, sanitized `X-Forwarded-For`. Check the server-detected request IP in **Administration → Allowed Networks** from both office and external connections.
+- PHP 8.2 or newer, Composer 2, MySQL, and PHP extensions required by Laravel 12 and the application. The Outside Attendance photo feature needs GD with JPEG and WebP support and `fileinfo`.
+- SSH/Terminal access (recommended) or a way to run Composer. Confirm the CLI PHP version matches the domain's PHP version.
+- Apache or LiteSpeed with `.htaccess` rewrite support, and permission to set the domain's document root to a subfolder.
+- A domain or subdomain with HTTPS enabled.
 
-Verify that the supplied initial IP `45.119.135.61` is the company's actual current egress before production. Prefer a dedicated static public IP. If the egress changes, use Allowed Networks to update the entry for the employee’s assigned branch. The private address `192.168.0.100` cannot be used as the production public whitelist entry. IPv6 clients may need separate IPv6 entries. The production host must be internet-accessible for remote clock-out.
+Create a MySQL database and user in cPanel and grant the user all privileges on that database. Record the database name, username and password; cPanel often prefixes the first two.
 
-An IP match identifies an authorized network exit address. Dynamic addressing, VPNs, CGNAT and shared egress affect this signal. Guest and wired networks sharing the same public egress can match the same rule. Use dedicated egress where that distinction matters.
+## 2. Build a cPanel package on your computer
 
-## Data and backups
+From the project root in PowerShell, run:
 
-Back up MySQL and private leave documents together, encrypt backups, and test recovery. Configure a written retention period for attendance events and IP history based on company privacy obligations. Restrict raw IPs to authorized audit users and limit administrative backup access. This release does not schedule automatic IP deletion.
+```powershell
+.\scripts\prepare-cpanel.ps1
+```
 
-## Outside Attendance on cPanel
+The script installs frontend dependencies from `package-lock.json`, builds the SPA and creates `cpanel-package` with this layout:
 
-- Deploy the React production build as static files and serve Laravel APIs and Sanctum from the same HTTPS origin on Apache or LiteSpeed. Configure cPanel SSL before employees use the mobile GPS and camera flow. Keep the local development CA and private keys off production.
-- Back up MySQL and private storage before running the incremental migration. Use `php artisan migrate --force` for an existing installation. Cache Laravel configuration again after changing the outside attendance environment variables. Keep the existing cPanel minute-based Laravel scheduler cron. [cPanel Cron Jobs](https://docs.cpanel.net/cpanel/advanced/cron-jobs/)
-- Confirm PHP 8.2+ has fileinfo and GD with JPEG and WebP decode support. Verify web PHP as well as CLI PHP since they may use different versions. The browser performs compression and PNG conversion. Laravel validates MIME, dimensions and decoded pixels before storing the final upload. Check `gd_info()` for format support.
-- Set `upload_max_filesize` to at least `2M`, `post_max_size` to at least `4M`, and use a practical `memory_limit` such as `128M`, keeping any larger limits needed by existing features. Ensure the web server permits the multipart body. Laravel still enforces the Outside Attendance-specific cap of 500 KB. [cPanel MultiPHP INI Editor](https://docs.cpanel.net/cpanel/software/multiphp-ini-editor-for-cpanel/)
-- Keep `backend/storage/app/private/outside-attendance` writable by Laravel and outside `public_html`. Exclude it from web aliases and public storage links. Photos are served only by the authenticated evidence endpoints. The database notification contains IDs and descriptive data, with no private photo link.
-- Defaults in `backend/config/outside_attendance.php` are `OUTSIDE_PHOTO_MAX_KB=500` (can only be lowered), `OUTSIDE_GPS_MAX_ACCURACY_METERS=100`, `OUTSIDE_GPS_MAX_AGE_SECONDS=60`, and `OUTSIDE_GPS_TIMEOUT_SECONDS=20`. Configured freshness is checked against UTC server time. Keep server and client clocks synchronized.
-- The browser targets a useful photo up to 500 KB with at most 1600 pixels per side. Smaller compliant files are accepted without padding. Canvas-encoded images omit original EXIF and preserve rendered orientation; multipart evidence from other clients may contain metadata. HEIC/HEIF files need conversion to a supported format before upload. Browser photo uploads can be modified and cannot establish live capture. Browser-reported GPS coordinates and capture times can be spoofed. Location collection occurs only in the Outside Attendance form and the Google Maps link opens only on an explicit click.
+```text
+cpanel-package/
+  app/       Laravel application (private; includes backend/public front controller)
+  public/    SPA static build, .htaccess and API forwarding entry point
+```
+
+Do not put `app/` under `public_html`. The package deliberately omits `.env`, Composer's `vendor`, and local storage contents. Keep the generated `cpanel-package` directory; upload its contents to the server layout in the next step. Re-run the script after any frontend change.
+
+## 3. Upload and set the document root
+
+In cPanel File Manager, create a private directory beside `public_html`, for example:
+
+```text
+/home/CPANEL_USER/attendance-app/app
+/home/CPANEL_USER/attendance-app/public
+```
+
+Upload the contents of the local `cpanel-package/app` to the server `attendance-app/app`, and the contents of `cpanel-package/public` to `attendance-app/public`. Set the domain or subdomain's document root to `/home/CPANEL_USER/attendance-app/public` (substitute your account path). Keep `app/` outside that document root.
+
+If your cPanel provider will not let the domain use this document root, stop and ask the provider for its supported private-app/public-document-root layout before uploading. Do not move the whole Laravel project into `public_html` as a workaround.
+
+## 4. Install Laravel and configure production
+
+Using cPanel Terminal/SSH:
+
+```bash
+cd /home/CPANEL_USER/attendance-app/app
+composer install --no-dev --optimize-autoloader
+cp .env.example .env
+php artisan key:generate
+```
+
+Edit `app/.env` and set at least:
+
+```dotenv
+APP_NAME="CARE Attendance"
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://attendance.example.com
+DB_CONNECTION=mysql
+DB_HOST=localhost
+DB_PORT=3306
+DB_DATABASE=CPANEL_DATABASE
+DB_USERNAME=CPANEL_DATABASE_USER
+DB_PASSWORD="your-database-password"
+SESSION_DRIVER=database
+SESSION_SECURE_COOKIE=true
+SESSION_SAME_SITE=lax
+SANCTUM_STATEFUL_DOMAINS=attendance.example.com
+ATTENDANCE_ALLOWED_ORIGINS=https://attendance.example.com
+ATTENDANCE_TRUSTED_PROXIES=
+ATTENDANCE_ADMIN_EMAIL=
+ATTENDANCE_ADMIN_PASSWORD=
+```
+
+Replace the example host and database values. Keep `SESSION_DOMAIN` unset for a single domain. Leave `ATTENDANCE_TRUSTED_PROXIES` empty unless the host documents a trusted proxy setup; never trust arbitrary forwarded IP headers. Leave `ATTENDANCE_ADMIN_PASSWORD` empty unless you are intentionally using the setup-admin command. Do not copy your local `.env` or local `APP_KEY` to production. Keep the generated production key safe and unchanged on future updates.
+
+Make Laravel's `storage/` and `bootstrap/cache/` writable by the PHP account using cPanel's File Manager permissions or your host's guidance. Do not make the entire project world-writable. Confirm `app/storage/app/private` remains private; it stores confidential attendance evidence.
+
+## 5. Initialize the database safely
+
+Before the first migration, confirm the cPanel database name in `.env` and make a backup if it contains any data. For a brand-new empty database, apply the schema:
+
+```bash
+php artisan migrate --force
+```
+
+This command applies pending migrations; it does not seed demo data. For a brand-new installation only, run `php artisan attendance:setup-admin` and enter the initial administrator email and a unique strong password when prompted. This creates the administrator and initial reference settings. Do not run demo seeders, `migrate:fresh`, or `db:wipe` against production. If the database is already populated, back it up and review pending migrations before applying them; do not run initial setup without first confirming the app's existing administrator and reference data.
+
+Then cache production configuration:
+
+```bash
+php artisan config:cache
+php artisan route:cache
+```
+
+If you change `.env` later, rebuild the config cache. To clear caches during troubleshooting, use `php artisan optimize:clear`, then re-cache after correcting the settings.
+
+## 6. Scheduler and initial checks
+
+In cPanel **Cron Jobs**, add a job to run Laravel's scheduler once every minute. Use the full path to the PHP binary provided by your host, for example:
+
+```cron
+* * * * * /usr/local/bin/php /home/CPANEL_USER/attendance-app/app/artisan schedule:run >> /home/CPANEL_USER/attendance-app/scheduler.log 2>&1
+```
+
+Ask the provider for the correct PHP path if that path is unavailable. The scheduler handles automatic clock-out and recovery. Restrict access to its log because it may contain operational details.
+
+Open the HTTPS site and verify login, logout, permissions, API calls, office clock-in from the company's authorized public network, clock-in denial from another network, clock-out over mobile data, reports/Excel export, and Outside Attendance photo upload and private viewing. In Allowed Networks, verify the server sees the company's real public egress IP. Clock-in matching is branch-scoped; clock-out works from any network. Attendance timestamps are stored in UTC. Keep original attendance logs immutable.
+
+## Updating a later release
+
+Back up the database and private `app/storage/app/private` files. Prepare a new package locally and upload its files over the matching app/public directories without replacing `.env` or private storage. Run `composer install --no-dev --optimize-autoloader`; review migrations and apply pending ones with `php artisan migrate --force`; then refresh config and route caches. Keep the previous release files available for rollback, and check schema compatibility before rolling back code.
+
+## Troubleshooting
+
+- **500 response:** Check cPanel PHP error logs and `app/storage/logs/laravel.log`; verify PHP version/extensions, Composer dependencies, environment values and writable Laravel paths. Keep `APP_DEBUG=false`.
+- **API requests return HTML/404:** Confirm the domain document root points to the package `public/` directory and its `.htaccess` and `index.php` uploaded. Confirm `mod_rewrite` support with the host.
+- **Login/CSRF loop:** Use HTTPS, check `APP_URL`, `SANCTUM_STATEFUL_DOMAINS` and `ATTENDANCE_ALLOWED_ORIGINS` exactly match the domain (no path or trailing slash), then rebuild config cache and clear the browser cookies for that host.
+- **Clock-in IP mismatch:** Check the resolved address shown in Allowed Networks. Configure only provider-documented proxy addresses as trusted; verify the public office egress and the employee's branch network entry.
+- **Private photos unavailable:** Check GD JPEG/WebP support, upload limits, writable `storage/app/private`, and Laravel logs. Do not expose the private storage directory through a public symlink.
+
+For upload limits, cPanel's MultiPHP INI Editor can set `upload_max_filesize` to at least `2M`, `post_max_size` to at least `4M`, and `memory_limit` to a practical value such as `128M`, subject to host limits. The application enforces its own 500 KB photo limit.

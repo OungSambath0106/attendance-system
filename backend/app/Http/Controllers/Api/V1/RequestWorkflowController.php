@@ -28,7 +28,7 @@ class RequestWorkflowController
         if ($request->filled('status')) {
             $query->where('status', $request->string('status')->toString());
         }
-        return ['success' => true, 'data' => $query->latest('id')->paginate(20)];
+        return ['success' => true, 'data' => $query->latest('id')->paginate(10)];
     }
 
     public function store(Request $request, AttendanceService $attendance, LeaveService $leave)

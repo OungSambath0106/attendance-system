@@ -13,7 +13,7 @@ class OutsideAttendanceNotification extends AttendanceNotice
         $purpose = $outside->purpose->name;
         parent::__construct('outside_attendance', [
             'notification_type' => 'outside_attendance', 'title' => 'Go Outside',
-            'message' => "$name submitted outside attendance for $purpose.",
+            'message' => "$name submitted for $purpose.",
             'outside_attendance_id' => $outside->id, 'attendance_id' => $outside->attendance_id,
             'employee_id' => $employee->id, 'employee_name' => $name, 'employee_code' => $employee->employee_code,
             'department_name' => $employee->department->name, 'position_name' => $employee->position->name,

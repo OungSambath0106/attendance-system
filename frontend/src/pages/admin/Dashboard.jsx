@@ -5,7 +5,6 @@ import { useState } from 'react'
 import { Field, QueryResult } from '../../components/common/UI'
 import { useQuery } from '../../hooks/useQuery'
 import { dateOnly } from '../../utils/dateUtils'
-import { AttendanceTable } from '../shared/AttendanceList'
 const dashboardCards = [
   ['active_employees', Users], ['working', Activity], ['late', Clock3],
   ['absent', UserMinus], ['on_leave', CalendarCheck], ['not_clocked_in', Users],
@@ -32,7 +31,10 @@ function Chart({ title, rows, category = 'attendance_date', lines = false, metri
 export default function Dashboard() {
   const { t } = useTranslation()
   const [dates, setDates] = useState({})
-  const query = useQuery('/admin/dashboard', dates)
+  const query = useQuery('/admin/dashboard', {
+    start_date: dates.start_date || dates.end_date,
+    end_date: dates.end_date || dates.start_date,
+  })
   const data = query.data
   const [start, end] = data?.clock_out_period || []
   return <div className="stack"><div className="page-heading"><div><p className="eyebrow">{t('admin_portal')}</p><h1>{t('dashboard')}</h1></div></div>
@@ -44,18 +46,15 @@ export default function Dashboard() {
     <QueryResult query={query}>{data && <>
       <div className="stats-grid">{dashboardCards.filter(([key]) => key in data.cards && (key !== 'outside_visit_count' || data.cards[key] > 0)).map(([key, Icon, label = key]) =>
         <article className="panel stat" key={key}><span className="stat-icon"><Icon size={19} /></span><span>{t(label)}</span><strong>{data.cards[key]}</strong>
-          {key === 'clocked_out' && start && <small>{dateOnly(start)}{start !== end && ` – ${dateOnly(end)}`}</small>}
+          {['absent', 'clocked_out'].includes(key) && start && <small>{dateOnly(start)}{start !== end && ` – ${dateOnly(end)}`}</small>}
         </article>
       )}</div>
       <div className="chart-grid">
         <Chart title="weekly_overview" rows={data.trend.slice(-7)} metrics={['present', 'absent']} />
         <Chart title="monthly_overview" rows={data.trend} metrics={['present', 'absent']} lines />
         <Chart title="late_trend" rows={data.trend} metrics={['late']} lines />
-        <Chart title="present_absent" rows={[{ name: t('today'), present: data.cards.present, absent: data.cards.absent }]} category="name" metrics={['present', 'absent']} />
-        <Chart title="by_department" rows={data.departments} category="name" metrics={['total', 'present']} />
-        <Chart title="by_branch" rows={data.branches} category="name" metrics={['total', 'present']} />
+        <Chart title="present_absent" rows={[{ name: t('today'), present: data.cards.present, absent: start === end && end === data.trend.at(-1)?.attendance_date ? data.cards.absent : data.trend.at(-1)?.absent ?? 0 }]} category="name" metrics={['present', 'absent']} />
       </div>
-      <section className="panel"><h2>{t('recent_attendance')}</h2><AttendanceTable rows={data.recent} admin /></section>
     </>}</QueryResult>
   </div>
 }

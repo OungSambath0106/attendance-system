@@ -22,7 +22,7 @@ Route::prefix('v1')->group(function () {
         });
         Route::get('my-holidays/calendar', [OrganizationController::class, 'employeeCalendar']);
         Route::prefix('attendance')->middleware('can:attendance.self')->group(function () {
-            Route::get('today', [AttendanceController::class, 'today']);
+            Route::get('today', [AttendanceController::class, 'today'])->name('attendance.today');
             Route::get('network-status', [AttendanceController::class, 'network']);
             Route::get('history', [AttendanceController::class, 'history']);
             Route::get('summary', [AttendanceController::class, 'summary']);
@@ -38,7 +38,7 @@ Route::prefix('v1')->group(function () {
             Route::get('{outside}', [OutsideAttendanceController::class, 'show'])->whereNumber('outside');
             Route::get('{outside}/photo', [OutsideAttendanceController::class, 'photo'])->whereNumber('outside');
         });
-        Route::get('notifications', [SystemController::class, 'notifications']);
+        Route::get('notifications', [SystemController::class, 'notifications'])->name('notifications.index');
         Route::patch('notifications/read-all', [SystemController::class, 'read']);
         Route::patch('notifications/{id}/read', [SystemController::class, 'read'])->whereUuid('id');
         Route::patch('notifications/{id}/dismiss', [SystemController::class, 'dismissNotification'])->whereUuid('id');
@@ -106,6 +106,7 @@ Route::prefix('v1')->group(function () {
                 Route::put('employees/{id}', [EmployeeController::class, 'save'])->whereNumber('id');
                 Route::post('employees/{id}/avatar', [EmployeeController::class, 'uploadAvatar'])->whereNumber('id');
                 Route::post('employees/{id}/reset-password', [EmployeeController::class, 'resetPassword'])->whereNumber('id');
+                Route::delete('employees/{id}/sessions', [EmployeeController::class, 'revokeSessions'])->whereNumber('id');
             });
             Route::get('holidays/calendar', [OrganizationController::class, 'calendar'])->middleware('can:holidays.manage');
             Route::delete('holidays/{id}', [OrganizationController::class, 'deleteHoliday'])->whereNumber('id')->middleware('can:holidays.manage');

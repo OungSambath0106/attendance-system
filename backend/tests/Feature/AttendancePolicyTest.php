@@ -567,6 +567,50 @@ class AttendancePolicyTest extends TestCase
         ], $response->getData(true)['data']);
     }
 
+    public function test_dashboard_counts_absences_for_today_and_selected_dates(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $this->loginForApi($this->employee->user->assignRole('hr_admin'));
+        $absent = $this->makeEmployee();
+        $schedule = app(OfficeScheduleService::class);
+        $previous = '2026-11-18';
+        $today = '2026-12-02';
+        $absent->attendances()->create([...$schedule->forDate($absent, $previous), 'status' => 'absent']);
+        $this->employee->attendances()->create([
+            ...$schedule->forDate($this->employee, $today), 'status' => 'present',
+            'clock_in_at' => CarbonImmutable::now('UTC'),
+        ]);
+
+        $path = '/api/v1/admin/dashboard';
+        $this->getJson($path)->assertOk()->assertJsonPath('data.cards.absent', 0);
+        $this->getJson("$path?start_date=$previous&end_date=$previous")->assertOk()->assertJsonPath('data.cards.absent', 1);
+        CarbonImmutable::setTestNow(CarbonImmutable::parse("$today 18:00", 'Asia/Phnom_Penh'));
+        $this->getJson($path)->assertOk()->assertJsonPath('data.cards.absent', 1)->assertJsonPath('data.cards.not_clocked_in', 0);
+        $this->assertFalse($absent->attendances()->where('attendance_date', $today)->exists());
+        $this->getJson("$path?start_date=$previous&end_date=$today")->assertOk()->assertJsonPath('data.cards.absent', 2);
+    }
+
+    public function test_admin_attendance_and_recent_attendance_paginate_ten_rows(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $this->loginForApi($this->employee->user->assignRole('hr_admin'));
+        $now = CarbonImmutable::now('UTC');
+        foreach (range(0, 10) as $offset) {
+            $clockIn = $now->subDays($offset);
+            $this->employee->attendances()->create([
+                'branch_id' => $this->employee->branch_id, 'attendance_date' => $clockIn->toDateString(),
+                'timezone' => 'Asia/Phnom_Penh', 'clock_in_at' => $clockIn, 'status' => 'present',
+            ]);
+        }
+
+        $attendance = '/api/v1/admin/attendances?start_date=2026-11-01&end_date=2026-12-02';
+        $this->getJson($attendance)->assertOk()->assertJsonCount(10, 'data.data')->assertJsonPath('data.last_page', 2);
+        $this->getJson("$attendance&page=2")->assertOk()->assertJsonCount(1, 'data.data');
+        $dashboard = '/api/v1/admin/dashboard';
+        $this->getJson($dashboard)->assertOk()->assertJsonCount(10, 'data.recent')->assertJsonPath('data.recent_pagination.last_page', 2);
+        $this->getJson("$dashboard?recent_page=2")->assertOk()->assertJsonCount(1, 'data.recent');
+    }
+
     private function loginForApi(User $user): void
     {
         app('auth')->forgetGuards();
@@ -889,13 +933,48 @@ class AttendancePolicyTest extends TestCase
         $this->loginForApi($this->makeEmployee()->user->assignRole('super_admin'));
         $url = $this->postJson('/api/v1/admin/settings/logo', ['logo' => $image])
             ->assertOk()->json('data.company_logo');
-        $this->getJson('/api/v1/branding')->assertJsonPath('data.company_logo', $url);
+        Setting::firstOrCreate(['key' => 'company_name'], ['value' => 'Original Company', 'type' => 'string']);
+        $this->putJson('/api/v1/admin/settings', ['company_name' => 'Updated Company'])->assertOk();
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/v1/auth/me')->assertUnauthorized();
+        $branding = $this->getJson('/api/v1/branding')->assertOk()
+            ->assertJsonPath('data.company_logo', $url)
+            ->assertJsonPath('data.company_name', 'Updated Company')
+            ->assertJsonPath('data.app_name', config('app.name'));
+        $this->assertStringContainsString('no-store', $branding->headers->get('Cache-Control'));
+        $this->assertEmpty(array_diff(array_keys($branding->json('data')), [
+            'company_logo', 'company_name', 'app_name', 'company_timezone', 'default_language', 'date_format', 'time_format',
+        ]));
         $this->get('/api/v1/branding/favicon')->assertStatus(302)->assertHeader('Location', $url);
         $this->getJson('/api/v1/branding/manifest')->assertOk()->assertJsonPath('icons.0.src', $url)
             ->assertJsonPath('icons.1.sizes', '512x512');
         $response = $this->get(substr($url, 0, -3).'180')->assertOk()->assertHeader('Content-Type', 'image/png');
         $size = getimagesizefromstring($response->streamedContent());
         $this->assertSame([180, 180], array_slice($size, 0, 2));
+    }
+
+    public function test_employee_can_update_their_own_contact_information(): void
+    {
+        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        $user = $this->employee->user->assignRole('employee');
+        $other = $this->makeEmployee();
+        $this->loginForApi($user);
+
+        $this->putJson('/api/v1/my-profile', [
+            'name' => 'Updated employee', 'email' => 'updated@example.test', 'phone' => '012345678',
+            'branch_id' => $other->branch_id, 'user_id' => $other->user_id,
+        ])->assertOk()->assertJsonPath('data.user.name', 'Updated employee')
+            ->assertJsonPath('data.user.email', 'updated@example.test')
+            ->assertJsonPath('data.phone', '012345678')
+            ->assertJsonPath('data.user_id', $user->id)
+            ->assertJsonPath('data.branch_id', $this->employee->branch_id);
+
+        $this->putJson('/api/v1/my-profile', ['name' => 'Rejected name', 'email' => $other->user->email, 'phone' => null])
+            ->assertUnprocessable()->assertJsonValidationErrors('email');
+        $this->assertSame('Updated employee', $user->fresh()->name);
+        $this->assertSame('012345678', $this->employee->fresh()->phone);
+        $this->putJson('/api/v1/my-profile', ['phone' => null])
+            ->assertOk()->assertJsonPath('data.user.email', 'updated@example.test')->assertJsonPath('data.phone', null);
     }
 
     public function test_employee_can_replace_their_own_profile_photo(): void

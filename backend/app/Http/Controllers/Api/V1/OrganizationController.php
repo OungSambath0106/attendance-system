@@ -31,7 +31,7 @@ class OrganizationController
         if ($request->filled('search')) {
             $query->where('name', 'like', '%'.substr($request->string('search'), 0, 100).'%');
         }
-        return ['success' => true, 'data' => $query->latest('id')->paginate(20)];
+        return ['success' => true, 'data' => $query->latest('id')->paginate(10)];
     }
 
     public function calendar(Request $request)

@@ -22,7 +22,7 @@ class AllowedNetworkController
         if ($request->filled('is_active')) {
             $query->where('is_active', $request->boolean('is_active'));
         }
-        return response()->json(['success' => true, 'data' => $query->latest('id')->paginate(20), 'request_ip' => $request->ip()])
+        return response()->json(['success' => true, 'data' => $query->latest('id')->paginate(10), 'request_ip' => $request->ip()])
             ->header('Cache-Control', 'private, no-store');
     }
 

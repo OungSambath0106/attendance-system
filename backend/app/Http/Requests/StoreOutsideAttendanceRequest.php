@@ -19,7 +19,7 @@ class StoreOutsideAttendanceRequest extends ClockRequest
                 'dimensions:min_width=1,min_height=1,max_width=1600,max_height=1600', 'max:'.config('outside_attendance.max_photo_kb')],
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
-            'accuracy_meters' => ['required', 'numeric', 'between:0,'.config('outside_attendance.max_accuracy_meters')],
+            'accuracy_meters' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
             'location_captured_at' => ['required', 'date_format:Y-m-d\TH:i:s.v\Z'],
             'remarks' => ['nullable', 'string', 'max:1000'],
             'attendance_date' => ['prohibited'], 'attendance_id' => ['prohibited'],
@@ -39,7 +39,6 @@ class StoreOutsideAttendanceRequest extends ClockRequest
             'longitude.required' => __('outside.location_invalid'),
             'latitude.between' => __('outside.location_invalid'),
             'longitude.between' => __('outside.location_invalid'),
-            'accuracy_meters.between' => __('outside.accuracy'),
             'location_captured_at.date_format' => __('outside.location_invalid'),
         ];
     }

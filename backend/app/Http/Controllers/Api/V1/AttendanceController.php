@@ -58,7 +58,8 @@ class AttendanceController
     public function summary(Request $request)
     {
         return $this->ok($this->historyQuery($request)->selectRaw(
-            'status, count(*) as days, sum(case when '.Attendance::PROVISIONAL_SQL.' then 0 else working_minutes end) as working_minutes,
+            'status, count(*) as days, sum(case when late_minutes > 0 then 1 else 0 end) as late_days,
+            sum(case when '.Attendance::PROVISIONAL_SQL.' then 0 else working_minutes end) as working_minutes,
             sum(case when '.Attendance::PROVISIONAL_SQL.' then working_minutes else 0 end) as provisional_working_minutes,
             sum(case when '.Attendance::MISSING_SQL.' then 1 else 0 end) as missing_clock_out_days,
             sum(case when '.Attendance::HISTORICAL_MISSING_SQL.' then 1 else 0 end) as historical_missing_clock_out_days',

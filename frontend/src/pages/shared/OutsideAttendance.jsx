@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Download, Eye, Image, MapPin } from 'lucide-react'
+import { Download, Eye, MapPin } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, errorText } from '../../api/axios'
 import { useAuth } from '../../hooks/useAuth'
@@ -10,7 +10,7 @@ import { dateOnly } from '../../utils/dateUtils'
 import { outsideDateTime, purposeName } from '../../components/attendance/OutsideAttendanceForm'
 import ActionIcon from '../../components/common/ActionIcon'
 import ReferenceSelect from '../../components/common/ReferenceSelect'
-import { Badge, Button, DataTable, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
+import { Badge, Button, DataTable, EmptyState, Field, Modal, Pagination, QueryResult } from '../../components/common/UI'
 import { can } from '../../components/layout/navigation'
 
 const pathFor = admin => `${admin ? '/admin' : ''}/outside-attendances`
@@ -112,18 +112,14 @@ export default function OutsideAttendance({ admin = false }) {
     { key: 'submission_type', label: t('outside_submission_type'), render: row => <Badge value={row.submission_type} /> },
     { key: 'photo', label: t('outside_evidence'), render: row => <button type="button" className="outside-evidence-button"
       aria-label={t('outside_view_photo')} onClick={() => setPhoto(row)}><Evidence row={row} admin={admin} /></button> },
-    { key: 'location', label: t('current_location'), render: coordinates },
     ...(!admin ? [{ key: 'remarks', label: t('remarks') }] : []),
     { key: 'actions', label: t('actions'), render: row => <div className="row-actions">
       <ActionIcon icon={Eye} label={t('view_details')} to={detail(row)} />
-      <ActionIcon icon={Image} label={t('outside_view_photo')} onClick={() => setPhoto(row)} />
-      {admin && <a className="button button-plain" href={mapsFor(row)} target="_blank" rel="noopener noreferrer" aria-label={t('view_location')}>
-        <MapPin size={18} />
-      </a>}
     </div> },
   ]
   return <section className="stack">
     <div className="page-heading"><h1>{t('outside_attendance')}</h1>
+      {!admin && can(user, 'outside_attendance.submit') && <Link className="button button-primary" to="/employee?outside=1"><MapPin size={18} />{t('go_outside')}</Link>}
       {admin && can(user, 'outside_attendance.export') && <Button disabled={exporting} onClick={download}>
         <Download size={18} />{t(exporting ? 'loading' : 'export_excel')}
       </Button>}
@@ -147,7 +143,18 @@ export default function OutsideAttendance({ admin = false }) {
           <option value="newest">{t('outside_newest')}</option><option value="oldest">{t('outside_oldest')}</option>
         </select></Field>
       </div>
-      <QueryResult query={query}><DataTable rows={query.data?.data} columns={columns} />
+      <QueryResult query={query}>{admin ? <DataTable rows={query.data?.data} columns={columns} />
+        : query.data?.data?.length ? <div className="emp-grid">
+          {query.data.data.map(row => <article className="panel stack" key={row.id}>
+            <div className="emp-inline"><button type="button" className="outside-evidence-button" aria-label={t('outside_view_photo')} onClick={() => setPhoto(row)}><Evidence row={row} /></button>
+              <div><h2>{purposeName(row.purpose, i18n.language)}</h2><p className="muted">{dateOnly(row.attendance_date)}</p></div></div>
+            <div><Badge value={row.submission_type} /></div>
+            <dl className="stack"><div><dt>{t('outside_submitted_at')}</dt><dd>{outsideDateTime(row.submitted_at, i18n.language)}</dd></div>
+              <div><dt>{t('current_location')}</dt><dd className="outside-remarks">{coordinates(row)} · {row.accuracy_meters} m</dd></div>
+              {row.remarks && <div><dt>{t('remarks')}</dt><dd className="outside-remarks">{row.remarks}</dd></div>}
+            </dl><Link className="button button-plain" to={detail(row)}>{t('view_details')}</Link>
+          </article>)}
+        </div> : <EmptyState />}
         <Pagination data={query.data} onChange={setPage} /></QueryResult>
     </div>
     {photo && <Modal title={t('outside_evidence')} close={() => setPhoto(null)}><Evidence row={photo} admin={admin} enlarged /></Modal>}

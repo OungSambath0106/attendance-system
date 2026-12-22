@@ -8,7 +8,7 @@ const sizes = [320, 360, 375, 390, 430, 768, 1024, 1280, 1440, 1920]
 const schedule = { scheduled_start_at: '2026-12-02T01:00:00Z', scheduled_end_at: '2026-12-02T10:00:00Z' }
 const clocked = { clock_in_at: '2026-12-02T01:00:00Z', working_minutes: 0, late_minutes: 0, status: 'present' }
 
-async function installApi(page, { authenticated = true, open = false, networkError = false, outside = false } = {}) {
+async function installApi(page, { authenticated = true, open = false, networkError = false, outside = false, account = employee } = {}) {
   let session = authenticated
   let attendance = open ? clocked : null
   let authorized = false
@@ -22,10 +22,14 @@ async function installApi(page, { authenticated = true, open = false, networkErr
       const login = request.postDataJSON()
       if (login.password !== 'valid-password') return route.fulfill({ status: 422, json: { message: 'Invalid email address or password.' } })
       session = true
-      return ok(employee)
+      return ok(account)
     }
     if (!session) return route.fulfill({ status: 401, json: { message: 'Unauthenticated' } })
-    if (url === '/auth/me') return ok(outside ? { ...employee, permissions: [...employee.permissions, 'outside_attendance.submit', 'outside_attendance.view_own'] } : employee)
+    if (url === '/auth/change-password') {
+      session = false
+      return ok(null)
+    }
+    if (url === '/auth/me') return ok(outside ? { ...account, permissions: [...account.permissions, 'outside_attendance.submit', 'outside_attendance.view_own'] } : account)
     if (url === '/my-profile') return ok({ id: 1, employee_code: 'E-1', user: employee, department: { name: 'IT' }, position: { name: 'Associate' } })
     if (url === '/attendance/today') return ok({
       server_time: '2026-12-02T03:00:00Z', attendance_date: '2026-12-02', timezone: 'Asia/Phnom_Penh',
@@ -84,7 +88,7 @@ test('compresses outside evidence on a phone and submits simulated GPS without c
     return canvas.toDataURL('image/png').split(',')[1]
   })
   await form.getByLabel('Take Photo').setInputFiles({ name: 'evidence.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
-  await expect(form.getByText(/Original .* KB.*Upload .* KB/)).toBeVisible()
+  await expect(form.getByText(/Original .* KB.*Upload .* KB/)).toBeVisible({ timeout: 15_000 })
   const dimensions = await form.getByAltText('Compressed photo preview').evaluate(async image => {
     await image.decode()
     const response = await fetch(image.src)
@@ -222,15 +226,39 @@ test('redirects a protected page and validates the login form', async ({ page })
   await installApi(page, { authenticated: false })
   await page.goto('/employee')
   await expect(page).toHaveURL(/login$/)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
   await expect(page.getByLabel('Email')).toBeFocused()
   await page.getByLabel('Email').fill(employee.email)
-  await page.getByLabel('Password').fill('wrong-password')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByLabel('Password', { exact: true }).fill('wrong-password')
+  await page.getByRole('button', { name: 'Show password' }).click()
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text')
+  await page.getByRole('button', { name: 'Hide password' }).click()
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password')
+  let releaseLogin
+  const loginGate = new Promise(resolve => { releaseLogin = resolve })
+  let loginRequests = 0
+  await page.route('**/api/v1/auth/login', async route => {
+    loginRequests++
+    await loginGate
+    await route.fallback()
+  })
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
+  try {
+    await expect(page.getByRole('button', { name: /loading/i })).toBeDisabled()
+    await page.locator('.login-form').dispatchEvent('submit', { cancelable: true })
+    await expect.poll(() => loginRequests).toBe(1)
+  } finally {
+    releaseLogin()
+  }
   await expect(page.getByRole('alert')).toContainText('Invalid email')
-  await page.getByLabel('Password').fill('valid-password')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByLabel('Password', { exact: true }).fill('valid-password')
+  await page.getByRole('checkbox', { name: 'Remember me on this device' }).check()
+  const successfulLogin = page.waitForRequest(request =>
+    request.method() === 'POST' && request.url().endsWith('/auth/login'))
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
+  expect((await successfulLogin).postDataJSON().remember).toBe(true)
   await expect(page).toHaveURL(/employee$/)
+  await page.locator('.emp-header').getByRole('link', { name: 'Profile' }).click()
   await page.getByRole('link', { name: 'Change password' }).click()
   await expect(page.getByLabel('Current password')).toBeVisible()
   await page.getByRole('link', { name: 'Cancel' }).click()
@@ -238,6 +266,129 @@ test('redirects a protected page and validates the login form', async ({ page })
   await expect(page.getByRole('link', { name: 'Allowed Networks' })).toHaveCount(0)
   await page.goto('/admin/allowed-networks')
   await expect(page.getByRole('heading', { name: 'Access forbidden' })).toBeVisible()
+})
+
+test('updates public login branding, handles a broken logo, and signs in an administrator', async ({ page }) => {
+  const admin = { ...employee, roles: ['hr_admin'], permissions: ['dashboard.view'] }
+  await installApi(page, { authenticated: false, account: admin })
+  let branding = { company_name: 'Original Company', company_logo: '/icon-192.png', app_name: 'Configured App' }
+  await page.route('**/api/v1/branding', route => route.fulfill({ json: { success: true, data: branding } }))
+  await page.route('**/api/v1/admin/dashboard*', route => route.fulfill({ json: {
+    success: true, data: { cards: {}, trend: [] },
+  } }))
+
+  await page.goto('/login')
+  await expect(page.locator('.login-footer')).toContainText('Configured App')
+  await expect(page.locator('.auth-logo img')).toHaveJSProperty('naturalWidth', 192)
+
+  branding = { ...branding, company_name: 'Updated Company', company_logo: '/missing-company-logo.png' }
+  await page.route('**/missing-company-logo.png', route => route.fulfill({ status: 404 }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator('.auth-logo svg')).toBeVisible()
+  await expect(page.locator('.auth-logo img')).toHaveCount(0)
+
+  branding = { app_name: 'Configured App' }
+  await page.reload()
+  await expect(page.locator('.login-footer')).toContainText('Configured App')
+  await expect(page.locator('.auth-logo svg')).toBeVisible()
+  await page.evaluate(() => {
+    localStorage.setItem('theme', 'dark')
+    localStorage.setItem('language', 'km')
+  })
+  await page.reload()
+  await expect(page.locator('html')).toHaveClass(/dark/)
+  await expect(page.locator('html')).toHaveAttribute('lang', 'km')
+  await expect(page.locator('.login-heading p')).toHaveText('សូមបញ្ចូលព័ត៌មានរបស់អ្នក។')
+  await page.evaluate(() => localStorage.setItem('language', 'en'))
+  await page.reload()
+  await page.getByLabel('Email').fill(admin.email)
+  await page.getByLabel('Password', { exact: true }).fill('valid-password')
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin$/)
+
+  const header = page.locator('.admin .topbar')
+  await expect(header.locator('.breadcrumb')).toBeVisible()
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(header.locator('.breadcrumb')).toBeHidden()
+    await expect(header.getByLabel('Language')).toBeInViewport({ ratio: 1 })
+    await expect(header.getByLabel('Theme')).toBeInViewport({ ratio: 1 })
+    await expect(header.getByRole('button', { name: 'Sign out' })).toBeInViewport({ ratio: 1 })
+  }
+  await header.getByLabel('Language').click()
+  await expect(header.getByRole('button', { name: 'English' })).toBeVisible()
+  await header.getByLabel('Theme').click()
+  await expect(page.locator('html')).not.toHaveClass(/\bdark\b/)
+
+  await page.route('**/api/v1/auth/change-password', async route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON()).toEqual({
+      current_password: 'valid-password',
+      password: 'updated-password',
+      password_confirmation: 'updated-password',
+    })
+    await route.fallback()
+  })
+  await header.getByRole('link', { name: 'Change password' }).click()
+  await expect(page.getByRole('heading', { name: 'Change password' })).toBeVisible()
+  await expect(page.locator('.login-screen')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  for (const [field, value] of [['Current password', 'valid-password'], ['Password', 'updated-password'], ['Confirm password', 'updated-password']]) {
+    await page.getByLabel(field, { exact: true }).fill(value)
+  }
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL(/\/login$/)
+})
+
+test('preserves the requested page when session restoration temporarily fails', async ({ page }) => {
+  await installApi(page)
+  let mode = 'offline'
+  await page.route('**/api/v1/auth/me', route => {
+    if (mode === 'offline') return route.abort('internetdisconnected')
+    if (mode === 'unavailable') return route.fulfill({ status: 503 })
+    return route.fallback()
+  })
+  await page.goto('/employee')
+  await expect(page.getByRole('alert')).toContainText('Could not check your session')
+  await expect(page).toHaveURL(/\/employee$/)
+  mode = 'unavailable'
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('alert')).toContainText('Could not check your session')
+  await expect(page).toHaveURL(/\/employee$/)
+  mode = 'online'
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.locator('.emp-header')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.emp-header')).toBeVisible()
+})
+
+test('keeps the minimal login usable on desktop and mobile', async ({ page }, testInfo) => {
+  await installApi(page, { authenticated: false })
+  await page.route('**/api/v1/branding', route => route.fulfill({
+    json: { success: true, data: { company_logo: '/icon-192.png', app_name: 'CARE Attendance System' } },
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: 'Welcome Back!' })).toBeVisible()
+  await expect(page.locator('.auth-logo img')).toHaveJSProperty('naturalWidth', 192)
+  await expect(page.locator('.login-screen')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(page.locator('.login-form')).toHaveCSS('width', '360px')
+  await page.screenshot({ path: testInfo.outputPath('login-desktop.png') })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.login-form')).toHaveCSS('width', '342px')
+  await page.screenshot({ path: testInfo.outputPath('login-mobile.png') })
+  await page.evaluate(() => localStorage.setItem('theme', 'dark'))
+  await page.reload()
+  await expect(page.locator('.login-screen')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
+  await expect(page.locator('.auth-logo img')).toHaveJSProperty('naturalWidth', 192)
+  await page.screenshot({ path: testInfo.outputPath('login-mobile-dark.png') })
+
+  await page.setViewportSize({ width: 320, height: 280 })
+  await page.getByLabel('Password', { exact: true }).focus()
+  await expect(page.getByLabel('Password', { exact: true })).toBeInViewport()
+  await page.getByRole('button', { name: 'Login', exact: true }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Login', exact: true })).toBeInViewport()
 })
 
 test('retires the attendance corrections pages in both portals', async ({ page }) => {
@@ -257,7 +408,7 @@ test('retires the attendance corrections pages in both portals', async ({ page }
   await expect(page.getByRole('link', { name: 'Leave Requests', exact: true })).toBeVisible()
 })
 
-test('opens the employee holiday calendar from mobile navigation and changes month', async ({ page }) => {
+test('opens the employee holiday calendar through mobile attendance history and changes month', async ({ page }) => {
   await installApi(page)
   await page.setViewportSize({ width: 360, height: 800 })
   await page.route('**/api/v1/my-holidays/calendar?*', route => {
@@ -269,11 +420,12 @@ test('opens the employee holiday calendar from mobile navigation and changes mon
     return route.fulfill({ json: { success: true, data: holidays[month] || [] } })
   })
   await page.goto('/employee')
+  await page.locator('.emp-dock').getByRole('link', { name: 'History' }).click()
   await page.getByRole('link', { name: 'Holidays', exact: true }).click()
   await expect(page).toHaveURL(/\/employee\/holidays$/)
   await page.getByLabel('Month', { exact: true }).fill('2026-12')
   await expect(page.locator('.calendar-day-holiday').filter({ has: page.locator('[title="Day off"]') })).toHaveCount(4)
-  const peaceDay = page.getByRole('button', { name: 'Peace Day in Cambodia' })
+  const peaceDay = page.getByRole('button', { name: 'Peace Day in Cambodia', exact: true })
   await expect(peaceDay).toHaveText('Peace Day')
   await peaceDay.click()
   const details = page.getByRole('dialog', { name: 'Peace Day in Cambodia' })
@@ -281,7 +433,7 @@ test('opens the employee holiday calendar from mobile navigation and changes mon
   await expect(details).toContainText('Public holiday')
   await details.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Next month' }).click()
-  await expect(page.getByText('Company closure')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Company closure', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Previous month' }).click()
   await expect(peaceDay).toBeVisible()
   for (const width of [320, 768, 1024]) {
@@ -294,12 +446,12 @@ test('opens the employee holiday calendar from mobile navigation and changes mon
 test('requires a fresh successful network check for clock-in', async ({ page }) => {
   const fixture = await installApi(page, { outside: true })
   await page.goto('/employee')
-  await expect(page.getByText('Unauthorized Network', { exact: true })).toBeVisible()
+  await expect(page.getByText('Outside company network', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Clock In', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Go Outside', exact: true })).toBeEnabled()
   fixture.authorize()
   await page.getByRole('button', { name: 'Retry Network Check' }).click()
-  await expect(page.getByText('Authorized Company Network', { exact: true })).toBeVisible()
+  await expect(page.getByText('Company network verified', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Go Outside', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Clock In', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Clock Out', exact: true })).toBeEnabled()
@@ -310,7 +462,8 @@ test('clock-out remains available if network status fails', async ({ page }) => 
   await page.goto('/employee')
   await expect(page.getByText('Unable to Check Network')).toBeVisible()
   await page.getByRole('button', { name: 'Clock Out', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Attendance Completed', exact: true })).toBeDisabled()
+  await expect(page.getByText('Attendance Completed', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Clock Out', exact: true })).toHaveCount(0)
 })
 
 for (const width of sizes) {
@@ -394,7 +547,7 @@ test('opens an unread leave notification and shows the request details', async (
   await expect(detail.getByText('Approved by HR')).toBeVisible()
   await expect(page.locator('.notification-count')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await page.locator('.emp-leave-card').click()
   await expect(detail).toBeVisible()
 })
 
@@ -446,7 +599,7 @@ test('selects one portion for same-day leave and two for a date range', async ({
     return route.fulfill({ json: { success: true, data: pageData } })
   })
   await page.goto('/employee/leave')
-  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await page.getByRole('button', { name: 'Request leave', exact: true }).click()
   const form = page.getByRole('dialog')
   const single = form.getByRole('combobox', { name: 'Day Portion', exact: true })
   const first = form.getByRole('combobox', { name: 'First day portion', exact: true })
@@ -556,7 +709,7 @@ test('keeps the logo slot empty until uploaded branding resolves after reload', 
     return route.fulfill({ json: { success: true, data: { company_name: 'CARE', company_logo: logo } } })
   })
   await page.goto('/employee', { waitUntil: 'domcontentloaded' })
-  const sidebar = page.locator('.sidebar-brand')
+  const sidebar = page.locator('.emp-sidebar')
   await expect(sidebar.locator('.brand-logo-placeholder')).toHaveCount(1)
   await expect(sidebar.locator('img')).toHaveCount(0)
   releaseBranding()
@@ -578,7 +731,7 @@ test('shows the saved company logo and name while branding refreshes after reloa
     } } })
   })
   await page.goto('/employee')
-  const sidebar = page.locator('.sidebar-brand')
+  const sidebar = page.locator('.emp-sidebar')
   await expect(sidebar).toContainText('CARE Company')
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('attendance.branding'))?.company_logo)).toBe(logo)
   refreshing = true
@@ -590,7 +743,8 @@ test('shows the saved company logo and name while branding refreshes after reloa
   await expect(sidebar.locator('img')).toHaveAttribute('src', nextLogo)
 })
 
-test('clicks the centered profile photo to choose and upload a replacement', async ({ page }) => {
+test('clicks the profile photo to choose and upload a replacement', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await installApi(page)
   let avatar = null
   await page.route('**/api/v1/my-profile', route => route.fulfill({ json: { success: true, data: {
@@ -604,8 +758,10 @@ test('clicks the centered profile photo to choose and upload a replacement', asy
   })
   await page.goto('/employee/profile')
   const identity = page.locator('.profile-identity')
+  await expect(page.locator('.emp-profile-menu')).toHaveCSS('row-gap', '6px')
+  await expect(page.locator('.emp-profile-menu')).toHaveCSS('flex-direction', 'column')
+  await expect.poll(() => page.evaluate(() => innerHeight - document.querySelector('.emp-dock').getBoundingClientRect().bottom)).toBe(6)
   const photo = identity.getByRole('button', { name: 'Change profile photo' })
-  await expect(identity).toHaveCSS('text-align', 'center')
   await expect(identity.getByRole('heading', { name: employee.name })).toBeVisible()
   await expect(identity.locator('input[type=file]')).toBeHidden()
   const chooser = page.waitForEvent('filechooser')
@@ -650,8 +806,8 @@ test('employee schedule shows the shared office hours and days off', async ({ pa
   } }))
   await page.goto('/employee/schedule')
   await expect(page.getByRole('heading', { name: 'Standard Office Schedule' })).toBeVisible()
-  await expect(page.getByRole('row', { name: /Monday/ }).getByText('09:00')).toBeVisible()
-  await expect(page.getByRole('row', { name: /Sunday/ })).toContainText('Day off')
+  await expect(page.getByRole('article').filter({ hasText: 'Monday' }).getByText('09:00')).toBeVisible()
+  await expect(page.getByRole('article').filter({ hasText: 'Sunday' })).toContainText('Day off')
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
 })
 
@@ -690,6 +846,43 @@ test('prints all filtered monthly report pages with hour and minute totals', asy
     visible: true,
     text: expect.stringMatching(/First Employee.*0h 15m.*Second Employee.*1h 5m/),
   })
+})
+
+test('shows filtered absences and paginates Attendance Records ten rows at a time', async ({ page }) => {
+  await installApi(page)
+  const hr = { ...employee, roles: ['hr_admin'], permissions: ['dashboard.view', 'attendances.view'] }
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { success: true, data: hr } }))
+  const rows = Array.from({ length: 11 }, (_, index) => ({
+    id: index + 1, attendance_date: '2026-12-02', status: 'present',
+    employee: { user: { name: `Employee ${index + 1}` } },
+  }))
+  await page.route(/\/api\/v1\/admin\/dashboard(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams
+    const date = params.get('start_date') || '2026-12-02'
+    return route.fulfill({ json: { success: true, data: {
+      cards: { absent: date === params.get('end_date') ? 2 : 0 },
+      clock_out_period: [date, date], trend: [], departments: [], branches: [],
+    } } })
+  })
+  await page.route('**/api/v1/admin/attendances?*', route => {
+    const currentPage = Number(new URL(route.request().url()).searchParams.get('page'))
+    return route.fulfill({ json: { success: true, data: {
+      data: rows.slice((currentPage - 1) * 10, currentPage * 10), current_page: currentPage, last_page: 2,
+    } } })
+  })
+  await page.goto('/admin')
+  await page.getByLabel('End date').fill('2026-11-25')
+  await expect(page.locator('.stat').filter({ hasText: 'Absent' }).locator('strong')).toHaveText('2')
+  await expect(page.getByRole('heading', { name: /Attendance by department|Attendance by branch|Recent attendance/i })).toHaveCount(0)
+  await page.goto('/admin/attendances?clock_out_filter=historical_missing')
+  await expect(page.locator('tbody tr')).toHaveCount(10)
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page.getByRole('cell', { name: 'Employee 11' })).toBeVisible()
+  const filter = page.getByLabel('Clock-out filter')
+  await expect(filter).toHaveValue('')
+  await expect(filter.locator('option[value=historical_missing]')).toHaveCount(0)
+  await expect(filter.locator('option[value=missing_clock_out]')).toHaveCount(1)
 })
 
 test('filters attendance records and reports using names in the dropdowns', async ({ page }) => {

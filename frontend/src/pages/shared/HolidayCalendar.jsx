@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Link, useOutletContext } from 'react-router-dom'
-import { Button, Field, Modal, QueryResult } from '../../components/common/UI'
+import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
+import { Button, EmptyState, Field, Modal, QueryResult } from '../../components/common/UI'
 import { useQuery } from '../../hooks/useQuery'
 import { dateOnly } from '../../utils/dateUtils'
 
@@ -23,6 +23,8 @@ const shortHolidayNames = {
 
 export default function HolidayCalendar({ admin = false }) {
   const { t, i18n } = useTranslation()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
   const { branding } = useOutletContext()
   const [selectedHoliday, setSelectedHoliday] = useState(null)
   const formatter = new Intl.DateTimeFormat('en', {
@@ -40,7 +42,10 @@ export default function HolidayCalendar({ admin = false }) {
     setMonth(new Date(Date.UTC(year, number - 1 + step, 1)).toISOString().slice(0, 7))
   }
   return <section className="stack">
-    <div className="page-heading"><h1>{t('holidays')}</h1>{admin && <Link to="/admin/holidays">{t('holiday_list')}</Link>}</div>
+    <div className="page-heading"><div className="page-heading-title">
+      {!admin && pathname.startsWith('/employee/') && <button className="emp-page-back" type="button" aria-label={t('profile')} onClick={() => navigate(-1)}><ArrowLeft size={19} /></button>}
+      <h1>{t('holidays')}</h1>
+    </div>{admin && <Link to="/admin/holidays">{t('holiday_list')}</Link>}</div>
     <div className="panel stack">
       <div className="holiday-month-controls">
         <Field label={t('month')} type="month" value={month} onChange={event => event.target.value && setMonth(event.target.value)} />
@@ -71,6 +76,15 @@ export default function HolidayCalendar({ admin = false }) {
         </div>
       </QueryResult>
     </div>
+    {!admin && <section className="panel stack"><h2>{t('emp_upcoming_holidays')}</h2>
+      <QueryResult query={holidays}>
+        {(holidays.data || []).filter(row => row.holiday_date >= `${currentMonth}-${parts.day}`).length
+          ? <div className="emp-grid">{holidays.data.filter(row => row.holiday_date >= `${currentMonth}-${parts.day}`).map(row =>
+            <button className="panel emp-activity" key={row.id} type="button" aria-label={`${t('details')} · ${row.name}`} onClick={() => setSelectedHoliday(row)}>
+              <strong>{row.name}</strong><span>{dateOnly(row.holiday_date, branding?.date_format)} · {row.branch?.name || t(row.type)}</span>
+            </button>)}</div> : <EmptyState />}
+      </QueryResult>
+    </section>}
     {selectedHoliday && <Modal title={selectedHoliday.name} close={() => setSelectedHoliday(null)}>
       <dl className="stack">
         <div><dt>{t('holiday_date')}</dt><dd>{dateOnly(selectedHoliday.holiday_date, branding?.date_format)}</dd></div>

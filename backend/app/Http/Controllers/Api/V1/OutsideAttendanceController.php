@@ -26,7 +26,7 @@ class OutsideAttendanceController
 
     public function index(Request $request)
     {
-        $page = $this->query($request)->paginate(20);
+        $page = $this->query($request)->paginate(10);
         $page->through(fn ($row) => (new OutsideAttendanceResource($row))->resolve($request));
         return $this->json($page);
     }

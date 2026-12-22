@@ -13,8 +13,10 @@ api.interceptors.request.use(config => {
 })
 
 api.interceptors.response.use(response => response, error => {
-  if ([401, 419].includes(error.response?.status) && !error.config?.url?.includes('/auth/login')) {
-    window.dispatchEvent(new Event('session-expired'))
+  const path = error.config?.url
+  if (path !== '/auth/login' && path !== '/auth/me') {
+    if (error.response?.status === 401) window.dispatchEvent(new Event('session-expired'))
+    if (error.response?.status === 419) window.dispatchEvent(new Event('session-check'))
   }
   return Promise.reject(error)
 })

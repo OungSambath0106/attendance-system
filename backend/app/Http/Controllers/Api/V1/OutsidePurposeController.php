@@ -21,7 +21,7 @@ class OutsidePurposeController
         if ($search = $filters['search'] ?? null) {
             $query->where(fn ($rows) => $rows->where('name', 'like', "%$search%")->orWhere('name_kh', 'like', "%$search%"));
         }
-        return ['success' => true, 'data' => $query->paginate(20)];
+        return ['success' => true, 'data' => $query->paginate(10)];
     }
 
     public function options()

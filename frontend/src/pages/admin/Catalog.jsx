@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CalendarClock, Image, KeyRound, Pencil, Plus, Shield, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react'
+import { CalendarClock, Image, KeyRound, LogOut, Pencil, Plus, Shield, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react'
 import ActionIcon from '../../components/common/ActionIcon'
 import ReferenceSelect from '../../components/common/ReferenceSelect'
 import { Link } from 'react-router-dom'
@@ -96,6 +96,7 @@ export default function Catalog({ module }) {
       const { row, kind } = action
       if (kind === 'status') await api.patch(`/admin/${module}/${row.id}/status`, { is_active: !row.is_active })
       if (kind === 'reset') await api.post(`/admin/employees/${row.id}/reset-password`, extra)
+      if (kind === 'revoke_sessions') await api.delete(`/admin/employees/${row.id}/sessions`)
       if (kind === 'roles') await api.put(`/admin/users/${row.user_id}/roles`, { roles: extra.roles || roleOptions.data?.assigned })
       if (kind === 'delete_holiday') await api.delete(`/admin/holidays/${row.id}`)
       if (kind === 'avatar') {
@@ -138,7 +139,10 @@ export default function Catalog({ module }) {
           {module === 'employees' && <><ActionIcon icon={KeyRound} label={t('reset_password')} onClick={() => openAction('reset', row)} />
             <ActionIcon icon={Image} label={t('avatar')} onClick={() => openAction('avatar', row)} />
             {can(user, 'attendances.view') && <ActionIcon icon={CalendarClock} label={t('history')} to={`/admin/attendances/employee/${row.id}`} />}
-            {user.roles.includes('super_admin') && user.id !== row.user_id && <ActionIcon icon={Shield} label={t('roles')} onClick={() => openAction('roles', row)} />}</>}
+            {user.roles.includes('super_admin') && user.id !== row.user_id && <>
+              <ActionIcon icon={Shield} label={t('roles')} onClick={() => openAction('roles', row)} />
+              <ActionIcon icon={LogOut} label={t('revoke_sessions')} onClick={() => openAction('revoke_sessions', row)} />
+            </>}</>}
         </div> },
       ]} /><Pagination data={query.data} onChange={setPage} /></QueryResult>
     </div>
@@ -153,8 +157,9 @@ export default function Catalog({ module }) {
           }))} />)}</QueryResult>}
         {action.kind === 'status' && <p>{action.row.name} · {action.row.ip_address}</p>}
         {action.kind === 'delete_holiday' && <p>{t('confirm_delete_holiday', { name: action.row.name })}</p>}
+        {action.kind === 'revoke_sessions' && <p>{t('confirm_revoke_sessions', { name: action.row.user?.name })}</p>}
         <div className="modal-actions">
-          {action.kind === 'delete_holiday' && <Button variant="plain" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</Button>}
+          {['delete_holiday', 'revoke_sessions'].includes(action.kind) && <Button variant="plain" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</Button>}
           <Button type="submit" disabled={busy || action.kind === 'roles' && roleOptions.loading}>{t('confirm')}</Button>
         </div>
       </form>

@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { X } from 'lucide-react'
+import { Bell, CalendarDays, Clock3, MapPin, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, errorText } from '../../api/axios'
 import { useAuth } from '../../hooks/useAuth'
 import { can } from '../layout/navigation'
 import { Button, EmptyState, Modal } from './UI'
 
-export default function NotificationMessages({ items = [], refresh, closePanel, canClear = false }) {
+export default function NotificationMessages({ items = [], refresh, closePanel, canClear = false, employee = false }) {
   const { t, i18n } = useTranslation()
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -81,6 +81,9 @@ export default function NotificationMessages({ items = [], refresh, closePanel, 
         disabled={opening !== null} onClick={() => clear(item)}><X size={16} aria-hidden="true" /></Button>}
       <button type="button" className={`notification-message${canClear || item.read_at ? '' : ' notification-unread'}`}
         disabled={opening !== null} onClick={() => open(item)}>
+        {employee && <span className="emp-tile-icon" aria-hidden="true">
+          {outside(item) ? <MapPin size={18} /> : missed(item) ? <Clock3 size={18} /> : item.data.event?.startsWith('leave_') ? <CalendarDays size={18} /> : <Bell size={18} />}
+        </span>}
         {!item.read_at && <span className="notification-dot" aria-label={t('unread')} role="img" />}
         <span className="notification-message-copy"><strong>{t(outside(item) ? 'go_outside' : item.data.event)}</strong>
           {outside(item) ? <>

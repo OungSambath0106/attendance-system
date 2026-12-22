@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell, KeyRound, Landmark, LogOut, Menu, Moon, Sun, X } from 'lucide-react'
+import { Bell, KeyRound, LogOut, Menu, Moon, Sun, X } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
@@ -37,18 +37,18 @@ export function Preferences() {
     document.addEventListener('pointerdown', closeLanguageMenu)
     return () => document.removeEventListener('pointerdown', closeLanguageMenu)
   }, [])
-  const languageName = { en: 'English', km: 'ខ្មែរ' }
-  const flag = language => <span className={`language-flag flag-${language}`} aria-hidden="true">{language === 'km' && <Landmark size={12} />}</span>
+  const languageName = { en: 'English', km: 'ភាសាខ្មែរ' }
+  const flag = language => <img className="language-flag" src={language === 'km' ? '/cambodia-flag-icon.png' : '/english-flag-icon.png'} alt="" />
   return <div className="preferences">
     <details className="language-menu" ref={languageMenu}>
       <summary className="button button-plain" aria-label={t('language')} title={t('language')}>{flag(i18n.language === 'km' ? 'km' : 'en')}</summary>
       <div className="language-options">
-        {Object.keys(languageName).map(language => <Button key={language} variant="plain" title={languageName[language]} aria-label={languageName[language]}
+        {Object.keys(languageName).map(language => <Button className="language-option" key={language} variant="plain" title={languageName[language]} aria-label={languageName[language]}
           aria-pressed={i18n.language === language} onClick={() => {
             i18n.changeLanguage(language)
             localStorage.setItem('language', language)
             languageMenu.current.open = false
-          }}>{flag(language)}</Button>)}
+          }}>{flag(language)}<span>{languageName[language]}</span></Button>)}
       </div>
     </details>
     <Button variant="plain" aria-label={t('theme')} onClick={() => setDark(!dark)}>{dark ? <Sun size={18} /> : <Moon size={18} />}</Button>
