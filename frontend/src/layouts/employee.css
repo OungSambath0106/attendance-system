@@ -30,6 +30,10 @@
 .emp-shell .panel { border-radius: 22px; }
 .emp-shell .badge { white-space: normal; border-radius: 999px; }
 .emp-shell .button { border-radius: 12px; }
+.emp-shell .page-heading-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.emp-shell .emp-page-back { display: grid; flex: 0 0 40px; width: 40px; height: 40px; place-items: center; border: 1px solid var(--border); border-radius: 12px; color: var(--ink); background: var(--surface); }
+.emp-shell .emp-page-back:hover { color: var(--blue-text); background: var(--tint); }
+.emp-shell .emp-page-back:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .emp-shell .field :is(input:not([type=checkbox]), select, textarea) { min-height: 44px; }
 .emp-header {
   position: sticky; top: 0; z-index: 8; display: flex; justify-content: space-between;
@@ -117,6 +121,10 @@
 .emp-shell .holiday-month-controls .field { min-width: min(100%, 195px); }
 .emp-shell .notification-message { border-radius: 14px; padding: .8rem; }
 .emp-shell .notification-messages { display: grid; gap: .6rem; }
+.emp-password-control { position: relative; }
+.emp-shell .emp-password-control input { padding-inline-end: 46px; }
+.emp-password-control button { position: absolute; inset-block: 0; inset-inline-end: 0; display: grid; width: 44px; place-items: center; border: 0; border-radius: 9px; color: var(--muted); background: transparent; }
+.emp-password-control button:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
 @media (min-width: 720px) {
   .emp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }

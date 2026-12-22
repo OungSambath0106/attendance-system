@@ -260,12 +260,10 @@ pre { max-width: 100%; overflow: auto; padding: .7rem; white-space: pre-wrap; ov
 .language-menu { position: relative; }
 .language-menu summary { list-style: none; cursor: pointer; }
 .language-menu summary::-webkit-details-marker { display: none; }
-.language-options { position: absolute; z-index: 12; top: calc(100% + .4rem); right: 0; display: grid; gap: .25rem; padding: .3rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
-.language-flag { width: 23px; height: 15px; display: grid; place-items: center; position: relative; overflow: hidden; border-radius: 2px; box-shadow: 0 0 0 1px #0002; }
-.flag-en { background: repeating-linear-gradient(#b22234 0 7.69%, #fff 7.69% 15.38%); }
-.flag-en::before { content: ''; position: absolute; inset: 0 auto auto 0; width: 44%; height: 54%; background: radial-gradient(circle, #fff 0 .35px, transparent .5px) 0 0 / 2px 2px #3c3b6e; }
-.flag-km { color: #fff; background: linear-gradient(#032ea1 25%, #e00025 25% 75%, #032ea1 75%); }
-.flag-km svg { height: 9px; }
+.language-options { position: absolute; z-index: 12; top: calc(100% + .4rem); right: 0; display: grid; gap: .25rem; min-width: 150px; padding: .3rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+.language-flag { flex: 0 0 24px; width: 24px; height: 24px; display: inline-block; object-fit: cover; border-radius: 50%; box-shadow: 0 0 0 1px #0002; }
+.language-option.button, .language-options .button, .emp-profile .stack > .button:has(.language-flag) { display: flex; align-items: center; justify-content: flex-start; gap: .55rem; width: 100%; text-align: start; }
+.language-current { display: inline-flex; align-items: center; gap: .4rem; }
 .action-icon.button { position: relative; min-height: 34px; width: 34px; padding: 0; text-decoration: none; }
 .action-tooltip { position: absolute; z-index: 4; bottom: calc(100% + .2rem); right: 0; display: none; width: max-content; max-width: 140px; padding: .25rem .45rem; border-radius: 5px; color: #fff; background: #101b34; pointer-events: none; font-size: .75rem; font-weight: 500; }
 .action-icon:hover .action-tooltip, .action-icon:focus-visible .action-tooltip { display: block; }
